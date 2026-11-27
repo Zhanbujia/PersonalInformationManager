@@ -1,0 +1,100 @@
+name: personal-memory-prod
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-app: &app
+  image: personal-memory-backend:production
+  build:
+    context: ../backend
+    dockerfile: ../deploy/Dockerfile.backend
+  env_file:
+    - path: /opt/personal-memory/secrets/runtime.env
+      format: raw
+  environment: &runtime
+    ENV: prod
+    DEBUG: "false"
+    FILE_STORAGE_DIR: /app/data/files
+    DB_POOL_MIN: "1"
+    DB_POOL_MAX: "3"
+    WORKER_CONCURRENCY: "1"
+    WORKER_POLL_INTERVAL: "2"
+    EMBEDDING_BATCH: "4"
+    MALLOC_ARENA_MAX: "2"
+    OMP_NUM_THREADS: "1"
+  restart: unless-stopped
+  init: true
+  logging: *logging
+  security_opt: [no-new-privileges:true]
+  cap_drop: [ALL]
+  volumes:
+    - /opt/personal-memory/data/files:/app/data/files
+  stop_grace_period: 60s
+
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    env_file:
+      - path: /opt/personal-memory/secrets/database.env
+        format: raw
+    environment:
+      POSTGRES_DB: pim
+      POSTGRES_USER: postgres
+      TZ: Asia/Shanghai
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+    command: [postgres, -c, shared_buffers=96MB, -c, max_connections=30, -c, work_mem=2MB, -c, maintenance_work_mem=32MB, -c, effective_cache_size=256MB]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./init-production.sh:/docker-entrypoint-initdb.d/01-production.sh:ro
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -U postgres -d pim"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+    mem_limit: 320m
+    shm_size: 128m
+    logging: *logging
+    security_opt: [no-new-privileges:true]
+
+  migrate:
+    <<: *app
+    env_file:
+      - path: /opt/personal-memory/secrets/migration.env
+        format: raw
+    command: [alembic, upgrade, head]
+    restart: "no"
+    mem_limit: 256m
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    <<: *app
+    command: [uvicorn, app.main:app, --host, 0.0.0.0, --port, "8000", --workers, "1", --limit-concurrency, "8", --no-access-log]
+    ports:
+      - "127.0.0.1:8000:8000"
+    mem_limit: 480m
+    healthcheck:
+      test: [CMD, python, -c, "import json,urllib.request; r=json.load(urllib.request.urlopen('http://127.0.0.1:8000/api/health',timeout=3)); assert r['db'] and r['status']=='ok'"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  worker:
+    <<: *app
+    command: [python, -m, workers.worker]
+    mem_limit: 480m
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+volumes:
+  pgdata:

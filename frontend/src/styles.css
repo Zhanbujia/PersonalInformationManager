@@ -1,0 +1,889 @@
+/* =============================================================================
+   拾穗 · 设计令牌
+   纸 + 墨 + 森林绿 + 一点金。金色只用于引用、编号、重点，不滥用。
+   暗色不是反相，是单独调色；两套都保证正文对比度 ≥ 4.5:1。
+   ========================================================================== */
+
+:root {
+  /* 底色与表面 */
+  --bg: #f5f2ea;
+  --surface: #ffffff;
+  --surface-2: #faf8f3;
+
+  /* 文字 */
+  --ink: #1e2a24;
+  --ink-2: #43524a;
+  --muted: #6b756e;
+
+  /* 线 */
+  --line: #e4ded0;
+  --line-2: #d8d1c0;
+
+  /* 侧栏 / 主色 / 强调 */
+  --forest: #1d3a2c;
+  --forest-ink: #f3efe4;
+  --green: #2f6b4f;
+  --green-2: #3c7f5e;
+  --green-soft: #e7f0ea;
+  --gold: #b08145;
+  --gold-ink: #8a5f2c;
+  --gold-soft: #f6eddc;
+
+  /* 语义色 */
+  --danger: #a33a3a;
+  --danger-soft: #f8e9e7;
+  --warn: #a9651f;
+  --warn-soft: #fbf0e1;
+
+  /* 阴影与圆角 */
+  --shadow: 0 1px 2px rgba(30, 42, 36, 0.05), 0 8px 24px rgba(30, 42, 36, 0.06);
+  --shadow-lg: 0 16px 48px rgba(30, 42, 36, 0.16);
+  --r-sm: 10px;
+  --r: 14px;
+  --r-lg: 20px;
+
+  --sans: 'PingFang SC', 'Microsoft YaHei', 'Segoe UI', system-ui, -apple-system, sans-serif;
+
+  /* 移动端固定底栏高度（含 iPhone 安全区，供各页底部留白使用） */
+  --tabbar-h: calc(58px + env(safe-area-inset-bottom, 0px));
+
+  /* ---------- 兼容旧变量名 ---------- */
+  /* 老页面里大量使用 --text / --accent / --hover，映射到新令牌后自动换肤。 */
+  --text: var(--ink);
+  --accent: var(--green);
+  --accent-soft: var(--green-soft);
+  --hover: var(--surface-2);
+  --radius: var(--r);
+}
+
+[data-theme='dark'] {
+  --bg: #0f1713;
+  --surface: #17241d;
+  --surface-2: #1b2a22;
+
+  --ink: #ece8dd;
+  --ink-2: #c3cbc4;
+  --muted: #8b968f;
+
+  --line: #283a30;
+  --line-2: #32493c;
+
+  --forest: #0b120e;
+  --forest-ink: #ede9de;
+  --green: #6fb08c;
+  --green-2: #83c29d;
+  --green-soft: #1c3328;
+  --gold: #d2a36a;
+  --gold-ink: #e6bd86;
+  --gold-soft: #2e2618;
+
+  --danger: #e08a85;
+  --danger-soft: #3a2322;
+  --warn: #e0a96d;
+  --warn-soft: #3a2c1c;
+
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 24px rgba(0, 0, 0, 0.25);
+  --shadow-lg: 0 16px 48px rgba(0, 0, 0, 0.45);
+
+  /* 兼容旧变量 */
+  --text: var(--ink);
+  --accent: var(--green);
+  --accent-soft: var(--green-soft);
+  --hover: var(--surface-2);
+}
+
+/* ============================== 基础 ============================== */
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  margin: 0;
+  height: 100%;
+}
+
+body {
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: 14px;
+  line-height: 1.65;
+  -webkit-font-smoothing: antialiased;
+  transition: background 0.18s ease-out, color 0.18s ease-out;
+}
+
+h1,
+h2,
+h3,
+h4 {
+  font-weight: 600;
+  line-height: 1.35;
+  margin: 0;
+  letter-spacing: 0.1px;
+}
+
+a {
+  color: var(--green);
+  text-decoration: none;
+}
+
+button,
+input,
+textarea,
+select {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+::selection {
+  background: var(--gold-soft);
+  color: var(--ink);
+}
+
+/* 统一的键盘焦点：只在键盘导航时出现，不干扰鼠标用户 */
+:focus-visible {
+  outline: 2px solid var(--green);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ============================== 布局 ============================== */
+
+.page {
+  max-width: 1180px;
+  margin: 0 auto;
+  animation: page-in 0.18s ease-out;
+}
+
+@keyframes page-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.page-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-bottom: 18px;
+}
+.page-head .grow {
+  min-width: 0;
+}
+.page-title {
+  font-size: 19px;
+  font-weight: 600;
+}
+.page-sub {
+  font-size: 12.5px;
+  color: var(--muted);
+  margin: 3px 0 0;
+}
+
+.section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+.section-head h2 {
+  font-size: 14px;
+}
+.section-head .more {
+  font-size: 12px;
+  color: var(--muted);
+  border: none;
+  background: none;
+  padding: 2px 4px;
+}
+.section-head .more:hover {
+  color: var(--green);
+}
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.spacer {
+  flex: 1;
+}
+
+/* ============================== 卡片 ============================== */
+
+.card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  box-shadow: var(--shadow);
+}
+.card-pad {
+  padding: 18px 20px;
+}
+.card.flush {
+  padding: 0;
+  overflow: hidden;
+}
+
+/* ============================== 按钮 ============================== */
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  padding: 8px 14px;
+  border-radius: var(--r-sm);
+  font-size: 13px;
+  line-height: 1.4;
+  white-space: nowrap;
+  transition: background 0.12s, border-color 0.12s, color 0.12s, transform 0.12s;
+}
+.btn:hover:not(:disabled) {
+  border-color: var(--green);
+  color: var(--green);
+}
+.btn:active:not(:disabled) {
+  transform: translateY(1px);
+}
+.btn.primary {
+  background: var(--green);
+  border-color: var(--green);
+  color: #fff;
+}
+.btn.primary:hover:not(:disabled) {
+  background: var(--green-2);
+  border-color: var(--green-2);
+  color: #fff;
+}
+.btn.ghost {
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+}
+.btn.ghost:hover:not(:disabled) {
+  background: var(--surface-2);
+  color: var(--green);
+}
+.btn.danger:hover:not(:disabled) {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+.btn.sm {
+  padding: 5px 10px;
+  font-size: 12px;
+  border-radius: 8px;
+}
+.btn.full {
+  width: 100%;
+}
+.btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.icon-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  display: grid;
+  place-items: center;
+  color: var(--ink-2);
+  transition: border-color 0.12s, color 0.12s;
+}
+.icon-btn:hover:not(:disabled) {
+  border-color: var(--green);
+  color: var(--green);
+}
+.icon-btn.sm {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+}
+
+.linkish {
+  border: none;
+  background: none;
+  color: var(--muted);
+  font-size: 12px;
+  padding: 2px;
+}
+.linkish:hover {
+  color: var(--green);
+}
+
+/* ============================== 标签 / 徽记 ============================== */
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 11px;
+  border-radius: 20px;
+  font-size: 12px;
+  background: var(--surface-2);
+  color: var(--ink-2);
+  border: 1px solid transparent;
+  transition: all 0.12s;
+}
+.chip:hover {
+  border-color: var(--line-2);
+}
+.chip.active {
+  background: var(--green-soft);
+  color: var(--green);
+}
+
+.tag {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 20px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 11px;
+  margin-right: 6px;
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 32px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 6px;
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.3px;
+  color: #fff;
+}
+.b-pdf {
+  background: #b4453a;
+}
+.b-doc {
+  background: #2f5fa8;
+}
+.b-xls {
+  background: #2f7d4f;
+}
+.b-ppt {
+  background: #b06a25;
+}
+.b-txt {
+  background: #5b6470;
+}
+
+/* 引用角标：解决方案里唯一的金色高光 */
+.cite {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  margin: 0 1px;
+  border-radius: 5px;
+  background: var(--gold-soft);
+  color: var(--gold-ink);
+  font-size: 10.5px;
+  font-weight: 600;
+  vertical-align: 1px;
+}
+
+/* 状态点 */
+.dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  display: inline-block;
+  background: var(--line-2);
+}
+.dot.warn {
+  background: var(--warn);
+}
+.dot.ok {
+  background: var(--green);
+}
+.dot.bad {
+  background: var(--danger);
+}
+
+/* ============================== 表单 ============================== */
+
+.input,
+input[type='text'],
+input[type='email'],
+input[type='password'],
+input[type='search'],
+textarea,
+select {
+  width: 100%;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  border-radius: var(--r-sm);
+  padding: 9px 12px;
+  font-size: 13.5px;
+  color: var(--ink);
+  outline: none;
+  resize: vertical;
+  transition: border-color 0.12s, box-shadow 0.12s;
+}
+.input:focus,
+input:focus,
+textarea:focus,
+select:focus {
+  border-color: var(--green);
+  box-shadow: 0 0 0 3px var(--green-soft);
+}
+input::placeholder,
+textarea::placeholder {
+  color: var(--muted);
+  opacity: 0.85;
+}
+
+.search-inline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 220px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  padding: 0 11px;
+  background: var(--surface);
+  color: var(--muted);
+}
+.search-inline input {
+  border: none;
+  background: transparent;
+  padding: 9px 0;
+  box-shadow: none;
+}
+.search-inline input:focus {
+  box-shadow: none;
+  border: none;
+}
+
+/* ============================== 列表行 ============================== */
+
+.list {
+  display: flex;
+  flex-direction: column;
+}
+.list-row {
+  display: flex;
+  gap: 12px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--line);
+  transition: background 0.12s;
+}
+.list-row:last-child {
+  border-bottom: none;
+}
+.list-row:hover {
+  background: var(--surface-2);
+}
+.list-row.expanded {
+  background: var(--surface-2);
+}
+.row-main {
+  flex: 1;
+  min-width: 0;
+}
+.row-title {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--ink);
+}
+.row-meta {
+  font-size: 11.5px;
+  color: var(--muted);
+  margin-top: 3px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.row-body {
+  margin-top: 10px;
+  font-size: 13px;
+  line-height: 1.8;
+  color: var(--ink-2);
+}
+
+/* ============================== 空 / 骨架 ============================== */
+
+.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 40px 20px;
+  text-align: center;
+  color: var(--muted);
+}
+.empty-ico {
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  color: var(--line-2);
+  display: grid;
+  place-items: center;
+  margin-bottom: 4px;
+}
+.empty-title {
+  font-size: 13.5px;
+  color: var(--ink-2);
+}
+.empty-hint {
+  font-size: 12px;
+  max-width: 340px;
+  line-height: 1.7;
+}
+
+.skeleton {
+  background: linear-gradient(90deg, var(--surface-2), var(--line), var(--surface-2));
+  background-size: 200% 100%;
+  animation: shimmer 1.2s infinite linear;
+  border-radius: 6px;
+  height: 12px;
+}
+@keyframes shimmer {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
+}
+
+/* ============================== 文字工具 ============================== */
+
+.muted {
+  color: var(--muted);
+}
+.small {
+  font-size: 12px;
+}
+.tiny {
+  font-size: 11px;
+}
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+.clamp-2 {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* ============================== Markdown ============================== */
+
+.markdown h2 {
+  font-size: 15px;
+  margin: 18px 0 8px;
+}
+.markdown h3 {
+  font-size: 14px;
+  margin: 14px 0 6px;
+}
+.markdown p {
+  margin: 8px 0;
+}
+.markdown ul,
+.markdown ol {
+  margin: 8px 0;
+  padding-left: 20px;
+}
+.markdown li {
+  margin: 3px 0;
+}
+.markdown code {
+  background: var(--surface-2);
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 12.5px;
+}
+.markdown a {
+  color: var(--green);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.markdown blockquote {
+  margin: 8px 0;
+  padding: 4px 12px;
+  border-left: 2px solid var(--line-2);
+  color: var(--ink-2);
+}
+/* 生成的说明文档常带表格；手机上窄，允许横向滚动，别把列挤成一团 */
+.markdown table {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  border-collapse: collapse;
+  margin: 10px 0;
+  font-size: 12.5px;
+}
+.markdown th,
+.markdown td {
+  border: 1px solid var(--line);
+  padding: 6px 9px;
+  text-align: left;
+  vertical-align: top;
+  min-width: 72px;
+}
+.markdown th {
+  background: var(--surface-2);
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+/* ============================== 动效偏好 ============================== */
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* =============================================================================
+   移动端基础规则
+   桌面样式先写、这里只做窄屏收敛：不改结构，只调密度、触控尺寸和字号。
+   ========================================================================== */
+
+html {
+  /* 横屏时不要被系统自动放大字号 */
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+/* 触控设备上「轻点高亮」很脏，只保留按钮自己的反馈 */
+@media (hover: none) {
+  * {
+    -webkit-tap-highlight-color: transparent;
+  }
+}
+
+@media (max-width: 860px) {
+  /* 手指目标：WCAG AA 要求至少 44px，小图标按钮不再用鼠标时代的 34~38px */
+  .icon-btn,
+  .icon-btn.sm {
+    width: 44px;
+    height: 44px;
+  }
+  .btn {
+    padding: 9px 14px;
+  }
+  .btn.sm {
+    padding: 7px 11px;
+  }
+  .card-pad {
+    padding: 15px 14px;
+  }
+  .page-head {
+    align-items: flex-start;
+    gap: 10px;
+    margin-bottom: 14px;
+  }
+  .page-title {
+    font-size: 17px;
+  }
+  .list-row {
+    padding: 12px 13px;
+  }
+  .search-inline {
+    min-width: 0;
+    flex-basis: 100%;
+  }
+  /* 分页/加载更多按钮撑满，别只剩一小块可点 */
+  .more .btn {
+    width: 100%;
+  }
+  /* 触屏没有拖拽，拖拽上传区只需要一条说明 */
+  .empty {
+    padding: 32px 16px;
+  }
+}
+
+/*
+ * iOS 上输入框字号小于 16px 时，聚焦会自动放大整个页面（且不会缩回）。
+ * 窄屏统一抬到 16px，宁可略大也不让页面跳动。
+ */
+@media (max-width: 720px) {
+  input[type='text'],
+  input[type='email'],
+  input[type='password'],
+  input[type='search'],
+  input[type='date'],
+  input[type='number'],
+  input:not([type]),
+  textarea,
+  select,
+  .input {
+    font-size: 16px;
+  }
+
+  /* Element Plus 的弹窗在手机上固定宽度会溢出，改成随屏宽收缩 */
+  .el-message-box {
+    width: calc(100vw - 28px) !important;
+    max-width: 420px;
+    padding: 18px;
+  }
+  .el-overlay-message-box {
+    padding: 0 14px;
+  }
+  .el-dialog {
+    width: calc(100vw - 24px) !important;
+    max-width: 520px;
+    margin-top: 6vh !important;
+  }
+  .el-message,
+  .el-notification {
+    width: calc(100vw - 28px) !important;
+    min-width: 0;
+    right: 14px !important;
+    left: 14px !important;
+  }
+  /* 下拉菜单项加大点击区域 */
+  .el-dropdown-menu__item {
+    padding: 10px 16px;
+    font-size: 14px;
+  }
+  .el-popper {
+    max-width: calc(100vw - 20px);
+  }
+}
+
+
+/* 仅四个工作页使用紧凑令牌，不改变导航、问答和查看器的设计令牌。 */
+@media (max-width: 860px) {
+  :where(.today, .capture-grid, .todos, .library, .reader) {
+    --r: 10px;
+    --r-sm: 8px;
+    --shadow: 0 1px 3px rgba(30, 42, 36, 0.04);
+    --touch-target: 44px;
+    min-width: 0;
+  }
+  :where(.today, .capture-grid, .todos, .library, .reader) .btn:not(:where(.vwr *)) {
+    min-height: var(--touch-target);
+  }
+  :where(.today, .capture-grid, .todos) .section-head .more {
+    min-height: var(--touch-target);
+    min-width: var(--touch-target);
+    flex-shrink: 0;
+  }
+  :where(.today, .capture-grid, .todos, .library, .reader)
+    :is(button, input, textarea, select, a):focus-visible {
+    outline: 2px solid var(--green);
+    outline-offset: -2px;
+  }
+}
+
+/* ============================================================
+   通用「文件查看器」外壳（图片 / Word / 表格 / 思维导图 / PDF 共用）
+   - .vwr      正常嵌在详情页里，高度固定，内部滚动
+   - .vwr-fs   全屏：覆盖整屏，顶栏常驻
+   ============================================================ */
+.vwr {
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  height: 68vh;
+  min-height: 240px;
+  background: var(--surface-2);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.vwr-fs {
+  position: fixed;
+  inset: 0;
+  z-index: 300;
+  height: auto;
+  border-radius: 0;
+  background: var(--surface);
+}
+.vwr-bar {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  background: rgba(22, 30, 25, 0.92);
+  color: #eef2ee;
+  flex-wrap: wrap;
+}
+.vwr-bar .btn {
+  background: rgba(255, 255, 255, 0.14);
+  color: #eef2ee;
+  border: none;
+  white-space: nowrap;
+}
+.vwr-bar .vwr-ind {
+  font-size: 12.5px;
+  min-width: 56px;
+  text-align: center;
+}
+.vwr-bar .vwr-note {
+  font-size: 11px;
+  opacity: 0.7;
+}
+.vwr-spacer {
+  flex: 1;
+}
+.vwr-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.vwr-meta {
+  font-size: 11.5px;
+  color: var(--muted);
+  padding: 6px 2px;
+}
+.vwr-tip {
+  padding: 24px 12px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--muted);
+}
