@@ -1,0 +1,48 @@
+# ---- Python ----
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# ---- Node ----
+node_modules/
+dist/
+dist-ssr/
+*.local
+
+# ---- 环境与密钥（绝不入库）----
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# ---- 本地验证产物（截图 / PDF / APK / 发布包）----
+outputs/
+*.log
+logs/
+uploads/
+data/
+
+# ---- 编辑器 / 系统 ----
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# ---- Android / Capacitor ----
+# 壳工程源码入库；构建产物、本机路径、签名材料不入库
+frontend/android/.gradle/
+frontend/android/build/
+frontend/android/app/build/
+frontend/android/local.properties
+frontend/android/keystore/
+frontend/android/keystore.properties
+*.jks
+*.keystore
+*.aab
+*.apk

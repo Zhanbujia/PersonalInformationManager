@@ -1,0 +1,204 @@
+/**
+ * 统一的 HTTP 客户端。
+ *
+ * 四条规则：
+ * 1. 只用原生 fetch。axios 对流式响应的支持要绕一圈，这个项目有 SSE，不引入它。
+ * 2. 基址从 `endpoint.ts` 运行时读取（Web 版是 `/api`，原生壳是用户填的 HTTPS 域名）。
+ * 3. token 只从 localStorage 读一处，避免多个地方各存一份导致不一致。
+ * 4. 401 统一处理：清 token 并跳登录，不让每个页面各写一遍。
+ */
+
+import { getApiBase, isNativeApp } from './endpoint'
+
+const TOKEN_KEY = 'pim.token'
+
+/** 连不上服务器时的统一文案：原生壳里最常见的就是地址填错 / 隧道没起 */
+const OFFLINE_MESSAGE = '连不上服务器，请检查服务器地址或网络'
+
+export class ApiError extends Error {
+  status: number
+  code: string
+  detail?: unknown
+
+  constructor(status: number, code: string, message: string, detail?: unknown) {
+    super(message)
+    this.status = status
+    this.code = code
+    this.detail = detail
+  }
+}
+
+/** 把浏览器/WebView 抛出的网络异常转成可读的中文错误 */
+function toNetworkError(e: unknown): ApiError {
+  if (e instanceof ApiError) return e
+  if (e instanceof DOMException && e.name === 'AbortError') {
+    return new ApiError(0, 'aborted', '请求已取消')
+  }
+  return new ApiError(0, 'network', OFFLINE_MESSAGE, String((e as Error)?.message ?? e))
+}
+
+export function getToken(): string | null {
+  return localStorage.getItem(TOKEN_KEY)
+}
+
+export function setToken(token: string | null): void {
+  if (token) localStorage.setItem(TOKEN_KEY, token)
+  else localStorage.removeItem(TOKEN_KEY)
+}
+
+export function authHeaders(): Record<string, string> {
+  const t = getToken()
+  return t ? { Authorization: `Bearer ${t}` } : {}
+}
+
+let onUnauthorized: (() => void) | null = null
+export function setUnauthorizedHandler(fn: () => void): void {
+  onUnauthorized = fn
+}
+
+async function handleResponse<T>(res: Response): Promise<T> {
+  if (res.status === 401) {
+    setToken(null)
+    onUnauthorized?.()
+    throw new ApiError(401, 'unauthenticated', '登录已过期，请重新登录')
+  }
+
+  if (res.status === 204) return undefined as T
+
+  const text = await res.text()
+  const body = text ? safeJson(text) : null
+
+  if (!res.ok) {
+    // 后端的错误结构是 {code, message, detail}；detail 里可能藏着 duplicateOf
+    const code = body?.code ?? body?.detail?.code ?? 'request_failed'
+    const message = body?.message ?? body?.detail?.message ?? `请求失败（${res.status}）`
+    throw new ApiError(res.status, code, message, body?.detail ?? body)
+  }
+  return body as T
+}
+
+export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
+  let res: Response
+  try {
+    res = await fetch(`${getApiBase()}${path}`, {
+      ...init,
+      headers: {
+        ...(init.body ? { 'Content-Type': 'application/json' } : {}),
+        ...authHeaders(),
+        ...(init.headers ?? {}),
+      },
+    })
+  } catch (e) {
+    throw toNetworkError(e)
+  }
+  return handleResponse<T>(res)
+}
+
+/** multipart 上传。不要手动设 Content-Type：浏览器要自己带 boundary。 */
+export async function apiUpload<T>(path: string, form: FormData): Promise<T> {
+  let res: Response
+  try {
+    res = await fetch(`${getApiBase()}${path}`, {
+      method: 'POST',
+      body: form,
+      headers: { ...authHeaders() },
+    })
+  } catch (e) {
+    throw toNetworkError(e)
+  }
+  return handleResponse<T>(res)
+}
+
+/** 带鉴权取二进制字节（PDF 渲染等需要原始数据的场景）。 */
+export async function fetchBytes(path: string): Promise<Uint8Array> {
+  let res: Response
+  try {
+    res = await fetch(`${getApiBase()}${path}`, { headers: { ...authHeaders() } })
+  } catch (e) {
+    throw toNetworkError(e)
+  }
+  if (res.status === 401) {
+    setToken(null)
+    onUnauthorized?.()
+    throw new ApiError(401, 'unauthenticated', '登录已过期，请重新登录')
+  }
+  if (!res.ok) throw new ApiError(res.status, 'blob_failed', `加载失败（${res.status}）`)
+  return new Uint8Array(await res.arrayBuffer())
+}
+
+/** 带鉴权取二进制并转成 object URL（图片预览用）。 */
+export async function fetchBlobUrl(path: string): Promise<string> {
+  let res: Response
+  try {
+    res = await fetch(`${getApiBase()}${path}`, { headers: { ...authHeaders() } })
+  } catch (e) {
+    throw toNetworkError(e)
+  }
+  if (res.status === 401) {
+    setToken(null)
+    onUnauthorized?.()
+    throw new ApiError(401, 'unauthenticated', '登录已过期，请重新登录')
+  }
+  if (!res.ok) throw new ApiError(res.status, 'blob_failed', `加载失败（${res.status}）`)
+  return URL.createObjectURL(await res.blob())
+}
+
+/**
+ * 带鉴权下载。
+ *
+ * - Web：`window.open` 不会带 Authorization 头，所以 fetch 成 blob 再触发下载。
+ * - 原生壳：WebView 不支持 blob 下载（点了静默失败），必须写盘 + 唤起「打开方式」。
+ */
+export async function downloadFile(path: string, filename: string): Promise<void> {
+  const url = `${getApiBase()}${path}`
+
+  if (isNativeApp()) {
+    const { saveUrlContent } = await import('@/native/download')
+    try {
+      await saveUrlContent(url, authHeaders(), filename)
+    } catch (e) {
+      throw new ApiError(0, 'download_failed', `保存失败：${(e as Error).message}`)
+    }
+    return
+  }
+
+  let res: Response
+  try {
+    res = await fetch(url, { headers: { ...authHeaders() } })
+  } catch (e) {
+    throw toNetworkError(e)
+  }
+  if (res.status === 401) {
+    setToken(null)
+    onUnauthorized?.()
+    throw new ApiError(401, 'unauthenticated', '登录已过期，请重新登录')
+  }
+  if (!res.ok) throw new ApiError(res.status, 'download_failed', `下载失败（${res.status}）`)
+  const blob = await res.blob()
+  const objectUrl = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = objectUrl
+  a.download = filename || 'download'
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  URL.revokeObjectURL(objectUrl)
+}
+
+function safeJson(text: string): any {
+  try {
+    return JSON.parse(text)
+  } catch {
+    return null
+  }
+}
+
+export const http = {
+  get: <T>(path: string) => api<T>(path),
+  post: <T>(path: string, body?: unknown) =>
+    api<T>(path, { method: 'POST', body: body === undefined ? undefined : JSON.stringify(body) }),
+  patch: <T>(path: string, body?: unknown) =>
+    api<T>(path, { method: 'PATCH', body: JSON.stringify(body) }),
+  del: <T>(path: string) => api<T>(path, { method: 'DELETE' }),
+  upload: <T>(path: string, form: FormData) => apiUpload<T>(path, form),
+}
