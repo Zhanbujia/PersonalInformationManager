@@ -68,9 +68,10 @@ async def list_todos(
     status: str | None = "open",
     due_before: date | None = None,
     limit: int = 200,
+    offset: int = 0,
 ) -> list[dict]:
     where = ["user_id = current_user_id()"]
-    params: dict[str, Any] = {"limit": limit}
+    params: dict[str, Any] = {"limit": limit, "offset": offset}
     if status:
         where.append("status = %(status)s")
         params["status"] = status
@@ -82,8 +83,8 @@ async def list_todos(
         f"""
         select {_COLUMNS} from todos
         where {" and ".join(where)}
-        order by (status = 'open') desc, priority asc, due_date asc nulls last, created_at desc
-        limit %(limit)s
+        order by (status = 'open') desc, priority asc, due_date asc nulls last, created_at desc, id asc
+        limit %(limit)s offset %(offset)s
         """,
         params,
     )
@@ -128,7 +129,24 @@ async def patch_todo(
     return await cur.fetchone()
 
 
-async def group_for_review(conn: AsyncConnection) -> list[dict]:
+async def count_todos(
+    conn: AsyncConnection, *, status: str | None = "open", due_before: date | None = None
+) -> int:
+    cur = await conn.execute(
+        """
+        select count(*) as total from todos
+        where user_id = current_user_id()
+          and (%(status)s::text is null or status = %(status)s)
+          and (%(due_before)s::date is null or due_date <= %(due_before)s)
+        """,
+        {"status": status or None, "due_before": due_before},
+    )
+    return int((await cur.fetchone())["total"])
+
+
+async def group_for_review(
+    conn: AsyncConnection, *, limit: int = 50, offset: int = 0
+) -> list[dict]:
     """待办整理：按 今天 / 本周 / 以后 / 无期限 分组。
 
     分组边界由 SQL 算，不交给模型。`current_date` 用数据库时区，
@@ -145,9 +163,10 @@ async def group_for_review(conn: AsyncConnection) -> list[dict]:
                end as bucket
         from todos
         where user_id = current_user_id() and status = 'open'
-        order by priority asc, due_date asc nulls last, created_at desc
-        limit 500
-        """
+        order by priority asc, due_date asc nulls last, created_at desc, id asc
+        limit %(limit)s offset %(offset)s
+        """,
+        {"limit": limit, "offset": offset},
     )
     return await cur.fetchall()
 

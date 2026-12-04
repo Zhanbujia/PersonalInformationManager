@@ -211,15 +211,20 @@ function onSize(event: Event): void {
   font-size: 10px;
 }
 @media (max-width: 860px) {
-  /* 分页按钮 27px 是鼠标尺寸；触屏放大到 40px（compact 变体保持紧凑） */
-  .pager:not(.compact) .pager-btn {
-    min-width: 40px;
-    height: 40px;
+  /* 紧凑分页也需要完整的手指触控区域。 */
+  .pager .pager-btn {
+    min-width: 44px;
+    height: 44px;
     font-size: 12.5px;
   }
-  .pager:not(.compact) .pager-size select {
-    height: 40px;
+  .pager .pager-size select {
+    height: 44px;
+    font-size: 16px;
+    max-width: 110px;
   }
+  .pager.compact { flex-wrap: wrap; gap: 6px; }
+  .pager.compact .pager-info { font-size: 12px; }
+  .pager.compact .pager-pages { gap: 4px; }
 }
 @media (max-width: 520px) {
   .pager {

@@ -705,18 +705,27 @@ html {
 }
 
 @media (max-width: 860px) {
-  /* 手指目标：WCAG AA 要求至少 44px，小图标按钮不再用鼠标时代的 34~38px */
+  /* 移动端统一采用 44px 触控目标，小图标不再沿用鼠标尺寸。 */
   .icon-btn,
   .icon-btn.sm {
     width: 44px;
     height: 44px;
   }
   .btn {
+    min-height: 44px;
     padding: 9px 14px;
   }
   .btn.sm {
+    min-height: 44px;
     padding: 7px 11px;
   }
+  .el-dialog, .el-message-box { max-height: calc(100dvh - 32px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)); overflow-y: auto; overscroll-behavior: contain; }
+  .el-dialog__headerbtn { width: 44px; height: 44px; }
+  .el-message-box__btns .el-button { min-height: 44px; }
+  .vwr-fs { padding-top: env(safe-area-inset-top, 0px); padding-bottom: env(safe-area-inset-bottom, 0px); }
+  .vwr-bar { gap: 6px; }
+  .vwr-bar .btn { min-height: 44px; }
+  .vwr-body { overscroll-behavior: contain; }
   .card-pad {
     padding: 15px 14px;
   }
@@ -837,7 +846,7 @@ html {
 .vwr-fs {
   position: fixed;
   inset: 0;
-  z-index: 300;
+  z-index: 1200;
   height: auto;
   border-radius: 0;
   background: var(--surface);

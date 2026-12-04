@@ -1,24 +1,43 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import AppIcon from '@/components/AppIcon.vue'
-import { useTodosStore } from '@/stores/todos'
+import { captureTodosSession, isTodosSessionCurrent, useTodosStore } from '@/stores/todos'
 
 const store = useTodosStore()
 const text = ref('')
 const due = ref('')
 
-onMounted(() => store.fetch().catch(() => void 0))
+const composing = ref(false)
+const draftVersion = ref(0)
+const pageNo = computed(() => Math.floor(store.offset / store.pageSize) + 1)
+const pageCount = computed(() => Math.max(1, Math.ceil(store.total / store.pageSize)))
+
+function load(offset = store.offset) {
+  void store.fetch(offset).catch(() => void 0)
+}
+onMounted(() => load(0))
+
+function onKeydown(event: KeyboardEvent) {
+  if (event.key !== 'Enter' || event.isComposing || composing.value || event.keyCode === 229) return
+  event.preventDefault()
+  void add()
+}
 
 async function add() {
   const t = text.value.trim()
-  if (!t) return
+  if (!t || store.saving || composing.value) return
+  const snapshot = { text: text.value, due: due.value, version: draftVersion.value }
+  const session = captureTodosSession()
   try {
-    await store.create(t, due.value || null)
-    text.value = ''
-    due.value = ''
+    await store.create(t, snapshot.due || null)
+    if (!isTodosSessionCurrent(session)) return
+    if (draftVersion.value === snapshot.version && text.value === snapshot.text && due.value === snapshot.due) {
+      text.value = ''
+      due.value = ''
+    }
   } catch (err) {
-    ElMessage.error((err as Error).message)
+    if (isTodosSessionCurrent(session)) ElMessage.error((err as Error).message)
   }
 }
 
@@ -26,7 +45,13 @@ async function toggle(id: string) {
   const todo = store.groups.flatMap((g) => g.todos).find((t) => t.id === id)
   const found = todo ?? store.open.find((t) => t.id === id)
   if (!found) return
-  await store.toggle(found)
+  if (store.busy[id]) return
+  const session = captureTodosSession()
+  try {
+    await store.toggle(found)
+  } catch (err) {
+    if (isTodosSessionCurrent(session)) ElMessage.error((err as Error).message)
+  }
 }
 
 function overdue(d?: string | null) {
@@ -40,7 +65,7 @@ function overdue(d?: string | null) {
   <div class="page todos">
     <div class="card add">
       <AppIcon name="plus" :size="17" class="add-ico" />
-      <input v-model="text" type="text" aria-label="要做的事" placeholder="要做的事…（回车添加）" @keydown.enter="add" />
+      <input v-model="text" type="text" aria-label="要做的事" placeholder="要做的事…（回车添加）" @input="draftVersion++" @compositionstart="composing = true" @compositionend="composing = false" @keydown="onKeydown" />
       <div class="due-field">
         <input
           v-model="due"
@@ -49,10 +74,23 @@ function overdue(d?: string | null) {
           :class="{ 'is-empty': !due }"
           lang="zh-CN"
           aria-label="截止日期"
+          @input="draftVersion++"
         />
         <span v-if="!due" class="due-ph" aria-hidden="true">截止日期</span>
       </div>
-      <button class="btn primary" :disabled="!text.trim()" @click="add">添加</button>
+      <button class="btn primary" :disabled="!text.trim() || store.saving || composing" :aria-busy="store.saving" @click="add">{{ store.saving ? '添加中…' : '添加' }}</button>
+    </div>
+
+    <div v-if="store.refreshError || store.error" class="card card-pad" role="alert">
+      {{ store.refreshError || store.error }}
+      <button class="btn sm" :disabled="store.loading" @click="load()">重新加载</button>
+    </div>
+    <div class="card pager-bar">
+      <span class="tiny muted tabular">共 {{ store.total }} 条 · 第 {{ pageNo }} / {{ pageCount }} 页</span>
+      <div class="pager-actions">
+        <button class="btn sm" :disabled="store.loading || store.offset === 0" @click="load(Math.max(0, store.offset - store.pageSize))">上一页</button>
+        <button class="btn sm" :disabled="store.loading || !store.hasMore" @click="load(store.offset + store.pageSize)">下一页</button>
+      </div>
     </div>
 
     <div v-if="store.loading && !store.groups.length" class="card card-pad">
@@ -70,10 +108,11 @@ function overdue(d?: string | null) {
 
       <ul v-else class="list">
         <li v-for="t in g.todos" :key="t.id" class="row">
-          <button class="check" title="标记完成" aria-label="标记完成" @click="toggle(t.id)">
-            <AppIcon name="check" :size="11" :stroke="2.2" />
+          <button class="check" :disabled="store.busy[t.id]" :aria-busy="!!store.busy[t.id]" :aria-label="store.busy[t.id] ? '正在完成' : `标记完成：${t.text}`" @click="toggle(t.id)">
+            <span v-if="store.busy[t.id]">…</span>
+            <AppIcon v-else name="check" :size="11" :stroke="2.2" />
           </button>
-          <span class="text">{{ t.text }}</span>
+          <span class="text">{{ t.text }}<span v-if="store.errors[t.id]" role="alert"> · {{ store.errors[t.id] }}</span></span>
           <span v-if="t.dueDate" class="due-chip" :class="{ late: overdue(t.dueDate) }">
             {{ t.dueDate }}
           </span>
@@ -87,6 +126,27 @@ function overdue(d?: string | null) {
 <style scoped>
 .todos {
   max-width: 820px;
+}
+.pager-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+  padding: 8px 12px;
+}
+.pager-actions {
+  display: flex;
+  gap: 8px;
+}
+@media (max-width: 520px) {
+  .pager-bar {
+    justify-content: center;
+  }
+  .pager-actions .btn {
+    flex: 1;
+  }
 }
 .add {
   display: flex;
@@ -165,6 +225,10 @@ function overdue(d?: string | null) {
   place-items: center;
   flex-shrink: 0;
   transition: all 0.12s;
+}
+.check:disabled {
+  color: var(--muted);
+  cursor: wait;
 }
 .check:hover {
   border-color: var(--green);

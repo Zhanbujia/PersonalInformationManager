@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, provide, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AppIcon from '@/components/AppIcon.vue'
 import CommandPalette from '@/components/CommandPalette.vue'
@@ -70,16 +70,17 @@ const subtitle = computed(() => (route.meta.sub as string) || '')
  * 移动端底部标签栏：今日 / 资料库 / 问一句 / 记一笔 / 备忘录。
  * 待办、回顾这类低频入口留在抽屉里（抽屉是完整导航，功能不会丢）。
  */
-const tabItems = [
+const tabItems: { name: string; label: string; icon: string; badge?: string }[] = [
   { name: 'today', label: '今日', icon: 'home' },
   { name: 'library', label: '资料库', icon: 'folder' },
   { name: 'ask', label: '问一句', icon: 'chat' },
   { name: 'capture', label: '记一笔', icon: 'pen' },
-  { name: 'inbox', label: '备忘录', icon: 'inbox', badge: 'records' },
+  { name: 'inbox', label: '备忘录', icon: 'inbox' },
 ]
 
 /** 移动端抽屉：完整导航 + 外观 + 退出 */
 const drawerOpen = ref(false)
+provide('openNavigation', () => { drawerOpen.value = true })
 
 // 换页就收起抽屉，避免遮罩留在新页面上
 watch(
@@ -805,7 +806,14 @@ function logout() {
 @media (max-width: 860px) {
   .main-chat .topbar { display: none; }
   .main-chat .viewport { padding: 0; overflow: hidden; }
-  .tab-label { font-size: 11px; font-weight: 500; }
+  .tab-label { font-size: 12px; font-weight: 500; }
+  .tab { min-height: 56px; justify-content: center; gap: 4px; }
+  .tab-ico { width: 48px; height: 28px; }
+  .top-actions > .icon-btn { display: none; }
+  .m-menu { border-color: transparent; background: transparent; }
+  .crumb h1 { font-size: 19px; font-weight: 650; }
+  .viewport { overscroll-behavior-y: contain; scroll-padding-block: 16px; }
+  .tabbar { padding-inline: max(6px, env(safe-area-inset-left, 0px)) max(6px, env(safe-area-inset-right, 0px)); box-shadow: none; }
   .tab.active .tab-ico {
     background: var(--accent-soft);
     border-radius: 12px;

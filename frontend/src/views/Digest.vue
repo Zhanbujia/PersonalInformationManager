@@ -1,7 +1,11 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onMounted, onUnmounted, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import { http } from '@/api/client'
+import { useAuthStore } from '@/stores/auth'
+import { useDigestController } from '@/stores/digests'
+import { isNativeApp } from '@/api/endpoint'
+import { App as NativeApp } from '@capacitor/app'
+import type { PluginListenerHandle } from '@capacitor/core'
 import { useTodosStore } from '@/stores/todos'
 import MarkdownText from '@/components/MarkdownText.vue'
 import AppIcon from '@/components/AppIcon.vue'
@@ -9,78 +13,47 @@ import type { Digest } from '@/types'
 
 const todos = useTodosStore()
 
-const kind = ref<'weekly' | 'monthly'>('weekly')
-const range = ref<{ periodStart: string; periodEnd: string } | null>(null)
-const generating = ref(false)
-const list = ref<Digest[]>([])
-const current = ref<Digest | null>(null)
-const jobId = ref<number | null>(null)
-
-onMounted(async () => {
-  await Promise.all([loadRange(), loadList()])
+const auth = useAuthStore()
+const controller = useDigestController(() => auth.user?.id)
+const { kind, range, rangeLoading, listLoading, submitting, pending, list, current,
+  hasMore, error, rangeError, listError, busy, frozen, loadRange, loadList,
+  switchKind, submit, resume, acknowledgeFailure } = controller
+let mounted = false
+let nativeListener: PluginListenerHandle | undefined
+onMounted(() => {
+  mounted = true
+  controller.start()
+  document.addEventListener('visibilitychange', resume)
+  window.addEventListener('online', resume)
+  window.addEventListener('focus', resume)
+  if (isNativeApp()) {
+    void NativeApp.addListener('appStateChange', ({ isActive }) => {
+      if (mounted && isActive) resume()
+    }).then(handle => {
+      if (mounted) nativeListener = handle
+      else void handle.remove()
+    }).catch(() => { /* WebView 的 visibilitychange 仍可恢复查询。 */ })
+  }
 })
-
-async function loadRange() {
-  range.value = await http.get(`/digests/range/preview?kind=${kind.value}`)
-}
-
-async function loadList() {
-  list.value = await http.get<Digest[]>('/digests?limit=20')
-  if (!current.value && list.value.length) current.value = list.value[0]
-}
-
-async function generate() {
-  generating.value = true
-  try {
-    const res = await http.post<{ jobId: number; estimatedSeconds: number }>('/digests', {
-      kind: kind.value,
-      periodStart: range.value?.periodStart,
-      periodEnd: range.value?.periodEnd,
-    })
-    jobId.value = res.jobId
-    ElMessage.info('正在生成，大概半分钟')
-    await poll(res.jobId)
-  } catch (err) {
-    ElMessage.error((err as Error).message)
-  } finally {
-    generating.value = false
-  }
-}
-
-async function poll(id: number) {
-  for (let i = 0; i < 60; i++) {
-    await new Promise((r) => setTimeout(r, 2000))
-    const s = await http.get<{ status: string; digestId?: string; error?: string }>(
-      `/digests/jobs/${id}`,
-    )
-    if (s.status === 'done' && s.digestId) {
-      const d = await http.get<Digest>(`/digests/${s.digestId}`)
-      await loadList()
-      current.value = d
-      ElMessage.success('生成好了')
-      return
-    }
-    if (s.status === 'failed') {
-      ElMessage.error(s.error || '生成失败')
-      return
-    }
-  }
-  ElMessage.warning('等太久了，稍后刷新看看')
-}
+watch(() => auth.user?.id, () => { if (mounted) controller.start() })
+onUnmounted(() => {
+  mounted = false
+  controller.stop()
+  void nativeListener?.remove()
+  document.removeEventListener('visibilitychange', resume)
+  window.removeEventListener('online', resume)
+  window.removeEventListener('focus', resume)
+})
 
 async function adopt(digest: Digest, index: number) {
   const item = digest.actionItems[index]
+  const session = controller.capture()
   try {
     await todos.create(item.text)
-    ElMessage.success('已加进待办')
+    if (controller.valid(session)) ElMessage.success('已加进待办')
   } catch (err) {
-    ElMessage.error((err as Error).message)
+    if (controller.valid(session)) ElMessage.error((err as Error).message)
   }
-}
-
-function switchKind(k: 'weekly' | 'monthly') {
-  kind.value = k
-  loadRange()
 }
 </script>
 
@@ -90,6 +63,7 @@ function switchKind(k: 'weekly' | 'monthly') {
       <div class="seg" role="tablist" aria-label="总结周期">
         <button
           :class="{ on: kind === 'weekly' }"
+          :disabled="frozen"
           role="tab"
           :aria-selected="kind === 'weekly'"
           @click="switchKind('weekly')"
@@ -98,6 +72,7 @@ function switchKind(k: 'weekly' | 'monthly') {
         </button>
         <button
           :class="{ on: kind === 'monthly' }"
+          :disabled="frozen"
           role="tab"
           :aria-selected="kind === 'monthly'"
           @click="switchKind('monthly')"
@@ -109,14 +84,26 @@ function switchKind(k: 'weekly' | 'monthly') {
         <div class="tiny muted">统计区间</div>
         <div class="range-val tabular">{{ range?.periodStart }} → {{ range?.periodEnd }}</div>
       </div>
-      <button class="btn primary" :disabled="generating" @click="generate">
-        <AppIcon :name="generating ? 'clock' : 'spark'" :size="15" />
-        {{ generating ? '生成中…' : '生成回顾' }}
+      <span v-if="rangeLoading" class="small muted">正在加载区间…</span>
+      <button v-if="rangeError" class="btn sm" @click="loadRange">重试区间</button>
+      <button class="btn primary" :disabled="busy || frozen || rangeLoading || !range" @click="submit">
+        <AppIcon :name="busy ? 'clock' : 'spark'" :size="15" />
+        {{ busy ? '生成中…' : '生成回顾' }}
       </button>
+      <div v-if="pending" class="small" role="status">
+        {{ pending.kind === 'weekly' ? '周回顾' : '月回顾' }}：{{ pending.periodStart }} — {{ pending.periodEnd }}
+        <span v-if="pending.jobId">任务 #{{ pending.jobId }}</span>
+        <span v-if="pending.failed">生成失败：{{ pending.failed }}</span>
+        <button v-if="pending.failed" class="btn sm" @click="acknowledgeFailure">确认失败，允许重新生成</button>
+        <button v-else-if="error && !submitting" class="btn sm" @click="pending.jobId ? resume() : submit()">
+          {{ pending.jobId ? '继续查询' : '重试原请求' }}
+        </button>
+      </div>
+      <div v-if="error || rangeError" class="small" role="alert">{{ error || rangeError }}</div>
     </div>
 
     <div class="layout">
-      <aside v-if="list.length > 1" class="history">
+      <aside v-if="list.length || listLoading || listError" class="history">
         <div class="rail-title">历史</div>
         <button
           v-for="d in list"
@@ -128,6 +115,11 @@ function switchKind(k: 'weekly' | 'monthly') {
           <span class="kind">{{ d.kind === 'weekly' ? '周' : d.kind === 'monthly' ? '月' : '临' }}</span>
           <span class="date">{{ d.periodStart.slice(5) }}</span>
           <span v-if="d.stale" class="stale">过期</span>
+        </button>
+        <span v-if="listLoading" class="small muted">加载中…</span>
+        <span v-if="listError" class="small" role="alert">{{ listError }}</span>
+        <button v-if="listError || hasMore" class="btn sm" :disabled="listLoading" @click="loadList(list.length > 0)">
+          {{ listError ? '重试历史' : '更多历史' }}
         </button>
       </aside>
 

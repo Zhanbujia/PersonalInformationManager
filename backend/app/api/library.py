@@ -9,6 +9,7 @@ from __future__ import annotations
 import statistics
 from datetime import datetime, timezone
 from uuid import UUID
+from typing import Literal
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import Field
@@ -165,6 +166,8 @@ async def delete_collection(
 @router.get("/imports")
 async def list_imports(
     limit: int = Query(default=60, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    status: Literal['all', 'active', 'queued', 'running', 'done', 'failed', 'skipped'] = Query(default='all'),
     auth: AuthUser = Depends(current_user),
     db: Database = Depends(get_db),
 ) -> dict:
@@ -174,15 +177,14 @@ async def list_imports(
     所以这里如实返回阶段 + 百分比，不合成假的平滑动画。
     """
     async with db.tx(auth.id) as conn:
-        rows = await library_repo.list_import_rows(conn, limit=limit)
+        rows = await library_repo.list_import_rows(conn, limit=limit, offset=offset, status=status)
+        totals = await library_repo.import_totals(conn)
         positions = await library_repo.queued_positions(conn)
         history = await library_repo.recent_ingest_history(conn)
 
+    status_filter = status
     now = datetime.now(timezone.utc)
-    counts = {"queued": 0, "running": 0, "done": 0, "failed": 0, "skipped": 0}
     items: list[dict] = []
-    progress_sum = 0
-    oldest_wait_ms = 0
 
     for r in rows:
         stage = r.get("ingest_stage") or "queued"
@@ -200,12 +202,10 @@ async def list_imports(
             status = "skipped"
         else:
             status = "queued"
-        counts[status] += 1
 
         progress = int(r.get("ingest_progress") or 0)
         if status == "done":
             progress = 100
-        progress_sum += progress
 
         chars = max(int(r.get("ingest_chars") or 0), int(r.get("body_chars") or 0))
         started: datetime | None = r.get("ingest_started_at")
@@ -215,8 +215,6 @@ async def list_imports(
             wait_ms = max(0, int((started - r["captured_at"]).total_seconds() * 1000))
         else:
             wait_ms = max(0, int((now - r["captured_at"]).total_seconds() * 1000))
-        if status == "queued":
-            oldest_wait_ms = max(oldest_wait_ms, wait_ms)
 
         elapsed_ms: int | None = None
         if started is not None:
@@ -295,10 +293,18 @@ async def list_imports(
         total_sec = it["chars"] / hist_cps
         it["etaSec"] = max(0, round(total_sec * (100 - it["progress"]) / 100))
 
-    total = len(rows)
+    counts = totals
+    total = totals['total']
+    progress_sum = totals['progress_sum']
+    oldest = totals['oldest_queued_at']
+    oldest_wait_ms = max(0, int((now - oldest).total_seconds() * 1000)) if oldest else 0
     active = counts["queued"] + counts["running"]
+    filtered_total = total if status_filter == 'all' else active if status_filter == 'active' else counts[status_filter]
     return {
         "items": items,
+        "total": filtered_total,
+        "limit": limit,
+        "offset": offset,
         "summary": {
             "total": total,
             "queued": counts["queued"],

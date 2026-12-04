@@ -17,7 +17,19 @@ from app.api.deps import AuthUser, current_user, get_db
 from app.errors import NotFound
 from app.infra.db import Database
 from app.repo import todos as todos_repo
-from app.schemas.models import TodoCreateIn, TodoGroupOut, TodoOut, TodoPatchIn
+from app.schemas.models import ApiModel, TodoCreateIn, TodoGroupOut, TodoOut, TodoPatchIn
+
+
+class TodoPageOut(ApiModel):
+    items: list[TodoOut]
+    total: int
+    has_more: bool
+
+
+class TodoGroupedPageOut(ApiModel):
+    groups: list[TodoGroupOut]
+    total: int
+    has_more: bool
 
 router = APIRouter(prefix="/todos", tags=["todos"])
 
@@ -29,15 +41,21 @@ _BUCKET_LABELS = {
 }
 
 
-@router.get("", response_model=list[TodoOut])
+@router.get("", response_model=TodoPageOut)
 async def list_todos(
     auth: AuthUser = Depends(current_user),
     db: Database = Depends(get_db),
     status: str | None = Query(default="open"),
     due_before: date | None = None,
-) -> list[dict]:
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+) -> dict:
     async with db.tx(auth.id) as conn:
-        return await todos_repo.list_todos(conn, status=status, due_before=due_before)
+        total = await todos_repo.count_todos(conn, status=status, due_before=due_before)
+        rows = await todos_repo.list_todos(
+            conn, status=status, due_before=due_before, limit=limit, offset=offset
+        )
+    return {"items": rows, "total": total, "hasMore": offset + len(rows) < total}
 
 
 @router.post("", response_model=TodoOut, status_code=201)
@@ -85,17 +103,20 @@ async def patch_todo(
     return row
 
 
-@router.get("/grouped", response_model=list[TodoGroupOut])
+@router.get("/grouped", response_model=TodoGroupedPageOut)
 async def grouped(
     auth: AuthUser = Depends(current_user),
     db: Database = Depends(get_db),
-) -> list[dict]:
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+) -> dict:
     """待办整理：今天 / 本周 / 以后 / 没有期限。
 
     分组边界由 SQL 的 `current_date` 决定，容器时区设成 Asia/Shanghai 即为北京时间。
     """
     async with db.tx(auth.id) as conn:
-        rows = await todos_repo.group_for_review(conn)
+        total = await todos_repo.count_todos(conn)
+        rows = await todos_repo.group_for_review(conn, limit=limit, offset=offset)
 
     buckets: dict[str, list[dict]] = {k: [] for k in _BUCKET_LABELS}
     for r in rows:
@@ -111,7 +132,11 @@ async def grouped(
                 "doneAt": r["done_at"],
             }
         )
-    return [
-        {"bucket": k, "label": label, "todos": buckets.get(k, [])}
-        for k, label in _BUCKET_LABELS.items()
-    ]
+    return {
+        "groups": [
+            {"bucket": k, "label": label, "todos": buckets.get(k, [])}
+            for k, label in _BUCKET_LABELS.items()
+        ],
+        "total": total,
+        "hasMore": offset + len(rows) < total,
+    }

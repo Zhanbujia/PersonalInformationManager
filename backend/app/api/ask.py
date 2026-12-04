@@ -34,6 +34,7 @@ from langgraph.errors import GraphRecursionError
 from app.agents.ask.context import AskContext
 from app.agents.ask.graph import agent_runtime_config, build_ask_agent
 from app.agents.ask.prompt import history_hint
+from app.agents.ask.tools.scope import expand_scope
 from app.api.deps import AuthUser, current_user, get_db, get_embeddings, get_models
 from app.config import settings
 from app.errors import InvalidInput, NotFound, QuotaExceeded
@@ -44,7 +45,6 @@ from app.infra.llm import Embeddings, Models
 from app.infra.sse import SSE_HEADERS, sse, with_heartbeat
 from app.repo import chat_attachments as attach_repo
 from app.repo import infra as infra_repo
-from app.repo import library as library_repo
 from app.repo import qa as qa_repo
 
 logger = logging.getLogger(__name__)
@@ -293,6 +293,10 @@ async def ask(
     turn_id = str(body.get("clientTurnId") or uuid.uuid4())
     session_id_raw = body.get("sessionId")
 
+    # 在创建会话和写入消息前校验范围，失效分类不能降级到全库。
+    async with db.tx(auth.id) as conn:
+        scope_ids = await expand_scope(conn, body.get("collectionIds"))
+
     # ---- 会话 ----
     async with db.tx(auth.id) as conn:
         if session_id_raw:
@@ -334,20 +338,6 @@ async def ask(
     turns = len([h for h in history_rows if h["role"] == "user"])
     user_content = await _compose_user_content(query, turns, attachments, store)
 
-    # ---- 知识范围（分类限定检索）----
-    # 用户选了"仅某分类"时，把该分类展开为"自身 + 全部子孙"，注入检索过滤。
-    scope_ids: list[UUID] = []
-    collection_ids_raw = body.get("collectionIds") or []
-    if isinstance(collection_ids_raw, list) and collection_ids_raw:
-        parsed_cids: list[UUID] = []
-        for raw in collection_ids_raw:
-            try:
-                parsed_cids.append(UUID(str(raw)))
-            except ValueError:
-                raise InvalidInput("collectionId 格式不正确")
-        async with db.tx(auth.id) as conn:
-            scope_ids = await library_repo.expand_collection_ids(conn, parsed_cids)
-
     async with db.tx(auth.id) as conn:
         await qa_repo.add_message(
             conn,
@@ -365,7 +355,7 @@ async def ask(
     ctx.turn_id = turn_id
     ctx.query = query
     ctx.model_name = settings.strong_model
-    ctx.scope_collection_ids = scope_ids or None
+    ctx.scope_collection_ids = scope_ids
     ctx.writer_llm = getattr(models, "writer", None)
     ctx._started_at = time.time()  # type: ignore[attr-defined]
 
@@ -433,8 +423,10 @@ async def ask(
                 "error",
                 {
                     "code": "model_unavailable",
-                    "message": "回答失败了，请稍后重试",
-                    "recoverable": True,
+                    "message": "回答失败了，请先检查历史记录和资料库，再手动恢复问题",
+                    "recoverable": False,
+                    "mayHaveSideEffects": bool(ctx.gen_calls or ctx.artifacts),
+                    "artifacts": ctx.artifacts,
                 },
             )
             return

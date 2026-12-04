@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
+import type { Item } from '@/types'
+import { pushBackLayer } from '@/native/back'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import AppIcon from '@/components/AppIcon.vue'
 import { useItemsStore } from '@/stores/items'
@@ -9,13 +11,26 @@ import Pager from '@/components/Pager.vue'
 
 const store = useItemsStore()
 const route = useRoute()
+const router = useRouter()
+const pageEl = ref<HTMLElement | null>(null)
+const drawerEl = ref<HTMLElement | null>(null)
+const closeButton = ref<HTMLButtonElement | null>(null)
+const fetchedItem = ref<Item | null>(null)
+const detailLoading = ref(false)
+const loadError = ref('')
+const searchingComposing = ref(false)
+let detailRequest = 0
+let disposed = false
+let returnFocus: HTMLElement | null = null
 
 const q = ref((route.query.q as string) || '')
 const kind = ref('')
 const focus = ref<string | null>(null)
 const activeId = ref<string | null>(null)
 const drawerCard = ref<InstanceType<typeof ItemCard> | null>(null)
-const activeItem = computed(() => store.list.find((i) => i.id === activeId.value) || null)
+const activeItem = computed(() =>
+  (fetchedItem.value?.id === activeId.value ? fetchedItem.value : null) ||
+  store.list.find((i) => i.id === activeId.value))
 const DRAWER_KINDS: Record<string, string> = { note: '备忘录', idea: '想法', link: '链接', todo: '待办' }
 const drawerKind = computed(() =>
   activeItem.value ? DRAWER_KINDS[activeItem.value.kind] || activeItem.value.kind : '',
@@ -44,83 +59,198 @@ const kinds = [
   { value: 'todo', label: '待办' },
 ]
 
-const empty = computed(() => !store.loading && store.list.length === 0)
+const empty = computed(() => !store.loading && !loadError.value && store.list.length === 0)
+let loadingList = false
+let reloadRequested = false
 
 async function load() {
+  window.clearTimeout(debounce)
+  if (loadingList) {
+    reloadRequested = true
+    return
+  }
+  loadingList = true
   // 文件归资料库：笔记页永远排除 file，和侧栏徽记的 notesTotal 同一口径
   store.filters = {
     q: q.value || undefined,
     kind: kind.value || undefined,
     excludeKind: 'file',
   }
-  await store.fetch(true, pageSize.value, (page.value - 1) * pageSize.value)
-  if (focus.value) {
-    if (store.list.some((i) => i.id === focus.value)) {
-      activeId.value = focus.value
-    } else if (!q.value && !kind.value) {
-      // 深链指向的记录不在当前列表（已删除或翻页之外）：清空焦点，避免"看起来没反应"
-      focus.value = null
+  loadError.value = ''
+  try {
+    await store.fetch(true, pageSize.value, (page.value - 1) * pageSize.value)
+  } catch {
+    loadError.value = '记录加载失败，请重试'
+  } finally {
+    loadingList = false
+    if (reloadRequested && !disposed) {
+      reloadRequested = false
+      await load()
     }
   }
 }
 
-onMounted(async () => {
-  const saved = window.localStorage.getItem(VIEW_KEY)
-  if (saved === 'list' || saved === 'sticky') view.value = saved
-  focus.value = (route.query.focus as string) || null
-  await load()
-  // 只轮询还在整理中的记录，避免整页刷新造成闪烁
-  timer = window.setInterval(() => store.pollPending(), 3000)
+const mobile = window.matchMedia('(max-width: 860px)').matches
+view.value = mobile ? 'list' : 'sticky'
+onMounted(() => {
+  try {
+    const saved = window.localStorage.getItem(mobile ? `${VIEW_KEY}.mobile` : VIEW_KEY)
+    if (saved === 'list' || saved === 'sticky') view.value = saved
+  } catch { /* 存储不可用时仍允许切换视图 */ }
+  void load()
+  void resolveFocus(route.query.focus)
+  timer = window.setInterval(() => { void store.pollPending(); void pollDetail() }, 3000)
   window.addEventListener('keydown', onDrawerKeydown)
+  window.addEventListener('beforeunload', beforeUnload)
 })
 
+const removeBackLayer = pushBackLayer(() => {
+  if (!activeId.value && !detailLoading.value) return false
+  void closeDrawer()
+  return true
+})
 let timer: number | undefined
 onUnmounted(() => {
+  disposed = true
+  detailRequest += 1
   window.clearInterval(timer)
+  window.clearTimeout(debounce)
+  removeBackLayer()
+  unlockScroll()
   window.removeEventListener('keydown', onDrawerKeydown)
+  window.removeEventListener('beforeunload', beforeUnload)
 })
-watch(() => route.query.focus, (v) => {
-  focus.value = (v as string) || null
-  if (focus.value) activeId.value = focus.value
+watch(() => route.query.focus, (v) => { void resolveFocus(v) })
+
+async function resolveFocus(value: unknown) {
+  const id = typeof value === 'string' ? value : null
+  const request = ++detailRequest
+  focus.value = id
+  activeId.value = id
+  fetchedItem.value = store.list.find((item) => item.id === id) || null
+  detailLoading.value = false
+  if (!id) return
+  if (fetchedItem.value?.kind === 'file') {
+    await router.replace({ name: 'library', query: { open: id } })
+    return
+  }
+  if (fetchedItem.value) return
+  detailLoading.value = true
+  try {
+    const item = await store.get(id)
+    if (request !== detailRequest || disposed) return
+    if (item.kind === 'file') {
+      await router.replace({ name: 'library', query: { open: id } })
+      return
+    }
+    fetchedItem.value = item
+  } catch {
+    if (request === detailRequest && !disposed) {
+      ElMessage.error('无法打开记录，可能已删除或暂时无法连接')
+      await router.replace({ query: { ...route.query, focus: undefined } })
+    }
+  } finally {
+    if (request === detailRequest) detailLoading.value = false
+  }
+}
+
+let confirmation: Promise<boolean> | null = null
+function canDiscard(): Promise<boolean> {
+  if (drawerCard.value?.isConfirming()) return Promise.resolve(false)
+  if (drawerCard.value?.isSaving()) {
+    ElMessage.info('正在保存，请稍候')
+    return Promise.resolve(false)
+  }
+  if (!drawerCard.value?.isDirty()) return Promise.resolve(true)
+  if (!confirmation) {
+    confirmation = ElMessageBox.confirm('放弃本次修改？未保存的内容不会保留。', '放弃编辑', {
+      confirmButtonText: '放弃修改', cancelButtonText: '继续编辑',
+      closeOnClickModal: false,
+    }).then(() => true, () => false).finally(() => { confirmation = null })
+  }
+  return confirmation
+}
+onBeforeRouteLeave(() => canDiscard())
+onBeforeRouteUpdate((to, from) => to.query.focus !== from.query.focus ? canDiscard() : true)
+function beforeUnload(event: BeforeUnloadEvent) {
+  if (!drawerCard.value?.isDirty() && !drawerCard.value?.isSaving()) return
+  event.preventDefault()
+  event.returnValue = ''
+}
+
+let scrollHost: HTMLElement | null = null
+let oldOverflow = ''
+function unlockScroll() {
+  if (scrollHost) scrollHost.style.overflow = oldOverflow
+  scrollHost = null
+}
+watch(activeItem, async (item, previous) => {
+  if (item && !previous) {
+    returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    scrollHost = pageEl.value?.closest<HTMLElement>('.viewport') || null
+    if (scrollHost) {
+      oldOverflow = scrollHost.style.overflow
+      scrollHost.style.overflow = 'hidden'
+    }
+    await nextTick()
+    closeButton.value?.focus({ preventScroll: true })
+  } else if (!item && previous) {
+    unlockScroll()
+    returnFocus?.focus({ preventScroll: true })
+  }
 })
 
 function onDrawerKeydown(e: KeyboardEvent): void {
-  if (e.key === 'Escape' && activeId.value) {
+  if (!activeItem.value || confirmation || drawerCard.value?.isConfirming() || e.isComposing || e.keyCode === 229) return
+  if (e.key === 'Escape') {
     e.preventDefault()
     void closeDrawer()
+  }
+  if (e.key === 'Tab') {
+    const nodes = drawerEl.value?.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), a[href]')
+    if (!nodes?.length) return
+    const first = nodes[0]!
+    const last = nodes[nodes.length - 1]!
+    if (e.shiftKey && document.activeElement === first) {
+      e.preventDefault()
+      last.focus()
+    } else if (!e.shiftKey && document.activeElement === last) {
+      e.preventDefault()
+      first.focus()
+    }
   }
 }
 
 function onOpen(id: string): void {
-  activeId.value = id
+  void router.push({ query: { ...route.query, focus: id } })
 }
 
 async function closeDrawer(): Promise<void> {
-  if (drawerCard.value?.isDirty()) {
-    try {
-      await ElMessageBox.confirm('放弃本次修改？未保存的内容不会保留。', '放弃编辑', {
-        confirmButtonText: '放弃修改',
-        cancelButtonText: '继续编辑',
-      })
-    } catch {
-      return
-    }
-  }
-  activeId.value = null
-  focus.value = null
+  await router.replace({ query: { ...route.query, focus: undefined } })
 }
 
 function setView(next: 'sticky' | 'list') {
   view.value = next
-  window.localStorage.setItem(VIEW_KEY, next)
+  try {
+    window.localStorage.setItem(mobile ? `${VIEW_KEY}.mobile` : VIEW_KEY, next)
+  } catch { /* 视图切换不依赖持久化 */ }
 }
 
 let debounce: number | undefined
-watch(q, () => {
+function scheduleSearch() {
   window.clearTimeout(debounce)
+  if (searchingComposing.value) return
   page.value = 1
-  debounce = window.setTimeout(load, 320)
-})
+  debounce = window.setTimeout(() => void load(), 320)
+}
+watch(q, scheduleSearch)
+
+function scrollToTop() {
+  const host = pageEl.value?.closest<HTMLElement>('.viewport')
+  const behavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'
+  if (host) host.scrollTo({ top: 0, behavior })
+  else window.scrollTo({ top: 0, behavior })
+}
 
 function setKind(value: string): void {
   kind.value = value
@@ -131,14 +261,16 @@ function setKind(value: string): void {
 async function onPage(next: number): Promise<void> {
   page.value = next
   await load()
-  window.scrollTo({ top: 0, behavior: 'smooth' })
+  await nextTick()
+  scrollToTop()
 }
 
 async function onPageSize(size: number): Promise<void> {
   pageSize.value = size
   page.value = 1
   await load()
-  window.scrollTo({ top: 0, behavior: 'smooth' })
+  await nextTick()
+  scrollToTop()
 }
 
 async function onDelete(id: string) {
@@ -150,27 +282,62 @@ async function onDelete(id: string) {
   } catch {
     return
   }
-  await store.remove(id)
-  if (activeId.value === id) activeId.value = null
-  if (!store.list.length && page.value > 1) {
-    page.value -= 1
+  try {
+    await store.remove(id)
+    if (activeId.value === id) await closeDrawer()
+    if (!store.list.length && page.value > 1) {
+      page.value -= 1
+      await load()
+    }
+    ElMessage.success('已删除')
+  } catch {
+    ElMessage.error('删除失败，请重试')
+  }
+}
+
+let pollingDetail = false
+async function pollDetail() {
+  const item = activeItem.value
+  if (pollingDetail || !item || !['pending', 'running'].includes(item.analysisStatus)) return
+  pollingDetail = true
+  const request = detailRequest
+  try {
+    const updated = await store.get(item.id)
+    if (!disposed && request === detailRequest && activeId.value === item.id) fetchedItem.value = updated
+  } catch { /* 下轮继续，不影响编辑中的本地稿 */ }
+  finally { pollingDetail = false }
+}
+
+async function onSaved(item: Item) {
+  fetchedItem.value = item
+  await load()
+  const lastPage = Math.max(1, Math.ceil(store.total / pageSize.value))
+  if (!loadError.value && page.value > lastPage) {
+    page.value = lastPage
     await load()
   }
-  ElMessage.success('已删除')
 }
 
 async function onReanalyze(id: string) {
-  await store.reanalyze(id)
-  ElMessage.info('已重新排队整理')
+  try {
+    await store.reanalyze(id)
+    if (fetchedItem.value?.id === id) fetchedItem.value.analysisStatus = 'pending'
+    ElMessage.info('已重新排队整理')
+  } catch {
+    ElMessage.error('重新整理失败，请重试')
+  }
 }
 </script>
 
 <template>
-  <div class="page notes-page">
+  <div ref="pageEl" class="page notes-page" :aria-busy="store.loading">
     <div class="notes-toolbar">
       <label class="search-inline notes-search">
         <AppIcon name="search" :size="16" />
-        <input v-model="q" type="search" placeholder="搜标题和正文…" aria-label="搜索备忘录" />
+        <input v-model="q" type="search" enterkeyhint="search" placeholder="搜标题和正文…" aria-label="搜索备忘录"
+          @compositionstart="searchingComposing = true"
+          @compositionend="searchingComposing = false; scheduleSearch()"
+        />
       </label>
       <div class="toolbar-right">
         <span class="tiny muted count tabular">共 {{ store.total }} 条</span>
@@ -211,6 +378,12 @@ async function onReanalyze(id: string) {
       <span class="scope-tip tiny muted">文件请到「资料库」查看</span>
     </div>
 
+    <div v-if="loadError" class="load-error" role="alert">
+      {{ loadError }} <button class="btn sm" :disabled="store.loading" @click="load">重试</button>
+    </div>
+    <div v-if="detailLoading" class="detail-loading" role="status">
+      正在打开记录… <button class="btn sm" @click="closeDrawer">取消</button>
+    </div>
     <div v-if="empty" class="card empty">
       <div class="empty-ico"><AppIcon name="pen" :size="22" /></div>
       <div class="empty-title">{{ q || kind ? '没有匹配的备忘录' : '还没有备忘录' }}</div>
@@ -274,7 +447,7 @@ async function onReanalyze(id: string) {
     <Teleport to="body">
       <Transition name="drawer">
         <div v-if="activeItem" class="note-drawer-mask" @click.self="closeDrawer">
-          <aside class="note-drawer" role="dialog" aria-modal="true" aria-label="备忘录详情">
+          <aside ref="drawerEl" class="note-drawer" role="dialog" aria-modal="true" aria-label="备忘录详情">
             <header class="note-drawer-head">
               <div class="note-drawer-title">
                 <div class="note-drawer-kicker">
@@ -284,14 +457,16 @@ async function onReanalyze(id: string) {
                 </div>
                 <h2>{{ activeItem.title || activeItem.bodyMd.slice(0, 40) || '（无标题）' }}</h2>
               </div>
-              <button class="icon-btn sm" aria-label="关闭备忘录详情" @click="closeDrawer">
+              <button ref="closeButton" class="icon-btn sm" aria-label="关闭备忘录详情" @click="closeDrawer">
                 <AppIcon name="x" :size="15" />
               </button>
             </header>
             <div class="note-drawer-body">
               <ItemCard
                 ref="drawerCard"
+                :key="activeItem.id"
                 :item="activeItem"
+                @saved="onSaved"
                 mode="detail"
                 @delete="onDelete"
                 @reanalyze="onReanalyze"
@@ -544,5 +719,34 @@ async function onReanalyze(id: string) {
   .sticky-grid {
     grid-template-columns: 1fr;
   }
+}
+.load-error, .detail-loading { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 12px; margin-bottom: 12px; background: var(--surface-2); border-radius: 10px; }
+.load-error { color: var(--warn); }
+.note-drawer-mask { overscroll-behavior: contain; }
+.note-drawer-head .icon-btn { flex-shrink: 0; }
+.view-btn:focus-visible, .chip:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
+@media (max-width: 860px) {
+  .notes-toolbar { flex-wrap: wrap; }
+  .notes-search { min-height: 48px; width: 100%; flex-basis: 100%; }
+  .notes-search input { font-size: 16px; min-width: 0; min-height: 44px; }
+  .toolbar-right { width: 100%; justify-content: space-between; }
+  .count { display: inline; font-size: 12px; }
+  .view-btn { width: 44px; height: 38px; min-height: 44px; }
+  .kinds { flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; padding: 3px 2px 8px; margin-bottom: 10px; }
+  .kinds .chip { flex-shrink: 0; min-height: 44px; padding-inline: 14px; }
+  .scope-tip { display: none; }
+  .note-list { padding-inline: 12px; }
+  .note-drawer-mask { padding: 0; height: 100dvh; }
+  .note-drawer { width: 100%; height: 100%; max-height: 100%; border: 0; border-radius: 0; }
+  .note-drawer-head {
+    padding: calc(12px + env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) 12px max(16px, env(safe-area-inset-left, 0px));
+  }
+  .note-drawer-head .icon-btn { width: 44px; height: 44px; }
+  .note-drawer-body {
+    padding: 16px max(16px, env(safe-area-inset-right, 0px)) calc(24px + env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px));
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .drawer-enter-active, .drawer-leave-active, .drawer-enter-active .note-drawer, .drawer-leave-active .note-drawer { transition: none; }
 }
 </style>

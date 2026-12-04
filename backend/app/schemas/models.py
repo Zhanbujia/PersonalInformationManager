@@ -92,6 +92,7 @@ class ItemCreateIn(ApiModel):
 
 
 class ItemPatchIn(ApiModel):
+    content_version: int | None = Field(default=None, ge=1)
     title: str | None = Field(default=None, max_length=200)
     body_md: str | None = Field(default=None, max_length=50_000)
     kind: ItemKind | None = None
@@ -146,6 +147,7 @@ class ItemOut(ApiModel):
     updated_at: datetime
     analysis_status: str
     analysis_version: int
+    content_version: int = 1
     embedding_status: str = "pending"
     user_pinned: bool
     # 文件类记录才有值；文本记录为 None

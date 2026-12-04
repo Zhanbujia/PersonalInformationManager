@@ -294,24 +294,68 @@ async def move_file(
 # ------------------------- 导入状态（进度 / 吞吐）-------------------------
 
 
-async def list_import_rows(conn: AsyncConnection, limit: int = 60) -> list[dict]:
+# 与 API 的旧记录兜底规则保持一致，筛选、计数与队列位置共用。
+IMPORT_STAGE = """case when coalesce(ingest_stage, 'queued') = 'queued'
+    and analysis_status in ('done', 'failed', 'skipped') then analysis_status
+    else coalesce(ingest_stage, 'queued') end"""
+IMPORT_STATUS = f"""case when ({IMPORT_STAGE}) in
+    ('extract', 'normalize', 'analyze', 'embed', 'link') then 'running'
+    when ({IMPORT_STAGE}) in ('done', 'failed', 'skipped') then ({IMPORT_STAGE})
+    else 'queued' end"""
+
+
+async def import_totals(conn: AsyncConnection) -> dict:
+    cur = await conn.execute(f"""
+        select status, count(*) as n, sum(progress) as progress_sum,
+               min(captured_at) filter (where status = 'queued') as oldest_queued_at
+        from (
+            select ({IMPORT_STATUS}) as status, captured_at,
+                   case when ({IMPORT_STATUS}) = 'done' then 100
+                        else coalesce(ingest_progress, 0) end as progress
+            from items where kind = 'file' and deleted_at is null
+        ) imports group by status
+    """)
+    counts = {key: 0 for key in ('queued', 'running', 'done', 'failed', 'skipped')}
+    progress_sum = 0
+    oldest = None
+    for row in await cur.fetchall():
+        counts[row['status']] = int(row['n'])
+        progress_sum += int(row['progress_sum'])
+        if row['oldest_queued_at'] is not None:
+            oldest = row['oldest_queued_at']
+    return {**counts, 'total': sum(counts.values()),
+            'progress_sum': progress_sum, 'oldest_queued_at': oldest}
+
+
+async def list_import_rows(
+    conn: AsyncConnection, limit: int = 60, *, offset: int = 0, status: str = 'all'
+) -> list[dict]:
     """最近上传的文件及其入库进度投影。
 
     只取轻量列：`length(body_md)` 用于算吞吐基数，不把正文拉出来。
     """
+    condition = ''
+    params = {'limit': limit, 'offset': offset}
+    if status == 'active':
+        condition = f"and ({IMPORT_STATUS}) in ('queued', 'running')"
+    elif status != 'all':
+        condition = f'and ({IMPORT_STATUS}) = %(status)s'
+        params['status'] = status
     cur = await conn.execute(
-        """
+        f"""
         select id, title, file_name, file_ext, file_size, parse_error,
                analysis_status, ingest_stage, ingest_progress,
                ingest_started_at, ingest_finished_at, ingest_chars,
                ingest_attempts, captured_at, updated_at,
                length(coalesce(body_md, '')) as body_chars
         from items
-        where kind = 'file' and deleted_at is null
-        order by captured_at desc
-        limit %(limit)s
+        where kind = 'file' and deleted_at is null {condition}
+        order by case when ({IMPORT_STATUS}) = 'running' then 0
+                      when ({IMPORT_STATUS}) = 'queued' then 1 else 2 end,
+                 captured_at desc, id desc
+        limit %(limit)s offset %(offset)s
         """,
-        {"limit": limit},
+        params,
     )
     return await cur.fetchall()
 
@@ -319,11 +363,11 @@ async def list_import_rows(conn: AsyncConnection, limit: int = 60) -> list[dict]
 async def queued_positions(conn: AsyncConnection) -> dict[str, int]:
     """排队中的文件各自的位置（1 = 队首），用于显示"前面还有 N 个"。"""
     cur = await conn.execute(
-        """
+        f"""
         select id, row_number() over (order by captured_at asc, id asc) as pos
         from items
         where kind = 'file' and deleted_at is null
-          and ingest_stage = 'queued'
+          and ({IMPORT_STATUS}) = 'queued'
         """
     )
     return {str(r["id"]): int(r["pos"]) for r in await cur.fetchall()}

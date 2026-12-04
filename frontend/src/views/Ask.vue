@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, inject, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useAskStore } from '@/stores/ask'
 import { useLibraryStore } from '@/stores/library'
-import { fetchBlobUrl } from '@/api/client'
+import { fetchBlobUrl, getToken } from '@/api/client'
+import { getApiBase } from '@/api/endpoint'
 import CitationBadge from '@/components/CitationBadge.vue'
 import MarkdownText from '@/components/MarkdownText.vue'
 import AppIcon from '@/components/AppIcon.vue'
@@ -12,6 +13,7 @@ import { pushBackLayer } from '@/native/back'
 import { useRouter } from 'vue-router'
 import type { ChatArtifact, ChatAttachment, ChatMessage, ChatSession, Citation } from '@/types'
 
+const openNavigation = inject<() => void>('openNavigation')
 const store = useAskStore()
 const libraryStore = useLibraryStore()
 const scopeId = ref<string | null>(null)
@@ -213,6 +215,28 @@ async function send() {
   }
 }
 
+async function restoreQuestion(m: ChatMessage) {
+  if (sending.value || store.streaming || switching.value || uploading.value) return
+  if (input.value.trim() || store.pending.length) {
+    try {
+      await ElMessageBox.confirm('恢复会替换当前草稿和待发送附件，是否继续？', '恢复问题')
+    } catch { return }
+  }
+  const request = store.restoreQuestion(m.id)
+  if (!request) return
+  input.value = request.query
+  scopeId.value = request.collectionIds[0] ?? null
+  await nextTick()
+  textareaEl.value?.focus()
+  void ensureImageUrls()
+}
+
+const resultLabel = (m: ChatMessage) => ({
+  stopped: '已停止，回答可能不完整',
+  interrupted: '连接中断，未收到完成确认',
+  failed: '回答失败',
+})[m.status as 'stopped' | 'interrupted' | 'failed'] ?? ''
+
 async function stop() {
   if (stopping.value) return
   stopping.value = true
@@ -294,8 +318,11 @@ async function ensureImageUrls() {
   await Promise.all(atts.map((a) => {
     if (disposed || a.kind !== 'image' || imageUrls.value[a.id]) return
     if (!imageRequests.has(a.id)) {
+      const token = getToken()
+      const base = getApiBase()
+      const messages = store.messages
       const request = fetchBlobUrl(`/ask/attachments/${a.id}`).then((url) => {
-        if (disposed) URL.revokeObjectURL(url)
+        if (disposed || token !== getToken() || base !== getApiBase() || messages !== store.messages) URL.revokeObjectURL(url)
         else imageUrls.value[a.id] = url
       }).catch(() => { /* 单张失败不影响其它 */ }).finally(() => imageRequests.delete(a.id))
       imageRequests.set(a.id, request)
@@ -459,6 +486,7 @@ function fmtTime(s: string) {
     <!-- 右侧：对话 -->
     <section class="chat" :inert="mobile && historyOpen" aria-label="问一句">
       <header class="chat-head">
+        <button class="icon-btn chat-navigation" aria-label="打开导航菜单" @click="openNavigation?.()"><AppIcon name="menu" :size="21" /></button>
         <button ref="historyTrigger" class="history-trigger" :class="{ on: historyOpen }" aria-label="打开历史对话" aria-controls="ask-history" :aria-expanded="historyOpen" @click.stop="historyOpen = !historyOpen">
           <AppIcon name="clock" :size="17" />
           <span>历史对话</span>
@@ -554,6 +582,11 @@ function fmtTime(s: string) {
                   <span class="artifact-go">查看</span>
                 </button>
               </div>
+              <div v-if="resultLabel(m)" class="small muted" role="status">
+                <p>{{ resultLabel(m) }}<template v-if="m.error">：{{ m.error }}</template></p>
+                <p>此轮可能已产生文件或待办，请先检查资料库和历史记录；不会自动重发。</p>
+                <button v-if="m.request" class="mini" :disabled="sending || store.streaming || switching || uploading" @click="restoreQuestion(m)">恢复问题与附件（不发送）</button>
+              </div>
               <CitationBadge :citations="m.citations" @open="active = $event" />
               <div v-if="m.tokens && !m.streaming" class="small muted token-line">
                 输入 {{ m.tokens.in }} / 输出 {{ m.tokens.out }} tokens
@@ -567,6 +600,7 @@ function fmtTime(s: string) {
       </div>
 
       <div class="composer">
+        <button v-if="!following && store.messages.length" class="latest-message" @click="following = true; scrollDown(true)"><AppIcon name="down" :size="16" /> 回到最新消息</button>
         <div class="composer-box">
         <div v-if="store.pending.length" class="pending">
           <div
@@ -656,6 +690,22 @@ function fmtTime(s: string) {
 </template>
 
 <style scoped>
+.chat-navigation { display: none; }
+.latest-message {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  margin: 0 auto 8px;
+  padding: 8px 16px;
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  background: var(--surface);
+  color: var(--green);
+  box-shadow: var(--shadow);
+  cursor: pointer;
+}
 .ask {
   display: grid;
   grid-template-columns: 208px minmax(0, 1fr);
@@ -1336,7 +1386,9 @@ function fmtTime(s: string) {
   .rail {
     position: fixed;
     inset: 0 auto 0 0;
-    width: min(320px, 86%);
+    width: min(360px, 92%);
+    max-height: none;
+    height: 100dvh;
     padding-top: calc(16px + env(safe-area-inset-top, 0px));
     padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px));
     z-index: 1101;
@@ -1358,7 +1410,17 @@ function fmtTime(s: string) {
   .history-trigger { height: 44px; padding: 0 12px; }
   .scope-field { height: 44px; }
   .chat { flex: 1; padding: 0; }
-  .chat-head { padding: 8px 12px; gap: 8px; }
+  .chat-navigation { display: inline-flex; flex-shrink: 0; }
+  .chat-head { padding: calc(6px + env(safe-area-inset-top, 0px)) max(8px, env(safe-area-inset-right, 0px)) 6px max(8px, env(safe-area-inset-left, 0px)); gap: 4px; }
+  .history-trigger { width: 44px; padding: 0; justify-content: center; flex-shrink: 0; }
+  .history-trigger > span, .history-caret { display: none; }
+  .chat .head-subtitle { display: none; }
+  .chat .head-title { min-width: 0; }
+  .chat .scope-field { height: 44px; }
+  .chat .scope-select { font-size: 16px; }
+  .chat .composer textarea { font-size: 16px; line-height: 1.6; }
+  .bot-head .mini { min-height: 44px; padding-inline: 12px; }
+  .token-line { display: none; }
   .head-title { text-align: center; }
   .chat-title { font-size: 16px; }
   .head-subtitle { font-size: 11px; }
@@ -1380,7 +1442,7 @@ function fmtTime(s: string) {
 
 @media (max-width: 860px) and (max-height: 480px) {
   .head-subtitle { display: none; }
-  .chat-head { padding-block: 2px; }
+  .chat-head { padding-top: calc(2px + env(safe-area-inset-top, 0px)); padding-bottom: 2px; }
   .composer { padding-top: 4px; }
   .composer-box { padding-block: 4px; }
   .intro { padding-top: 12px; }

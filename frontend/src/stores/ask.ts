@@ -1,5 +1,10 @@
 import { defineStore } from 'pinia'
-import { http } from '@/api/client'
+import { ApiError, getToken, http } from '@/api/client'
+import { getApiBase } from '@/api/endpoint'
+
+const captureOwner = () => ({ token: getToken(), base: getApiBase() })
+const ownerCurrent = (snapshot: ReturnType<typeof captureOwner>) =>
+  snapshot.token === getToken() && snapshot.base === getApiBase()
 import { streamAsk } from '@/api/sse'
 import type { ChatArtifact, ChatAttachment, ChatMessage, ChatSession, Citation } from '@/types'
 
@@ -38,12 +43,16 @@ export const useAskStore = defineStore('ask', {
 
   actions: {
     async loadSessions() {
+      const owner = captureOwner()
       const r = await http.get<{ sessions: ChatSession[] }>('/sessions')
-      this.sessions = r.sessions
+      if (ownerCurrent(owner)) this.sessions = r.sessions
     },
 
     newSession() {
-      if (this.streaming) this.stop()
+      this.stop()
+      this.controller = null
+      this.streaming = false
+      this.uploading = false
       this.messages = []
       this.sessionId = null
       this.error = null
@@ -51,10 +60,14 @@ export const useAskStore = defineStore('ask', {
     },
 
     async openSession(id: string) {
-      if (this.streaming) this.stop()
-      this.error = null
-      this.pending = []
+      this.newSession()
+      const owner = captureOwner()
+      // 会话加载也使用唯一控制器，阻止较慢的旧请求覆盖新选择。
+      const controller = new AbortController()
+      this.controller = controller
       const r = await http.get<{ messages: ChatMessage[] }>(`/sessions/${id}/messages`)
+      if (!ownerCurrent(owner) || this.controller !== controller) return
+      this.controller = null
       this.sessionId = id
       this.messages = r.messages.map((m) => ({
         ...m,
@@ -76,15 +89,17 @@ export const useAskStore = defineStore('ask', {
     },
 
     async uploadAttachment(file: File): Promise<ChatAttachment> {
+      const owner = captureOwner()
+      const messages = this.messages
       this.uploading = true
       try {
         const form = new FormData()
         form.append('file', file)
         const a = await http.upload<ChatAttachment>('/ask/attachments', form)
-        this.pending.push(a)
+        if (ownerCurrent(owner) && this.messages === messages) this.pending.push(a)
         return a
       } finally {
-        this.uploading = false
+        if (ownerCurrent(owner) && this.messages === messages) this.uploading = false
       }
     },
 
@@ -105,6 +120,7 @@ export const useAskStore = defineStore('ask', {
         content: text,
         citations: [],
         attachments: atts,
+        scope: [...collectionIds],
       })
       const answer: ChatMessage = {
         id: uid(),
@@ -113,6 +129,8 @@ export const useAskStore = defineStore('ask', {
         citations: [],
         artifacts: [],
         streaming: true,
+        status: 'streaming',
+        request: { query: text, attachments: atts, collectionIds: [...collectionIds] },
         stage: 'retrieving',
         scope: collectionIds.length ? collectionIds : null,
       }
@@ -123,7 +141,11 @@ export const useAskStore = defineStore('ask', {
       const live = this.messages[this.messages.length - 1]
 
       this.streaming = true
-      this.controller = new AbortController()
+      const controller = new AbortController()
+      this.controller = controller
+      const owner = captureOwner()
+      const current = () => ownerCurrent(owner) && this.controller === controller
+      let completed = false
 
       try {
         for await (const ev of streamAsk(
@@ -134,8 +156,10 @@ export const useAskStore = defineStore('ask', {
             attachmentIds: atts.map((a) => a.id),
             collectionIds: collectionIds.length ? collectionIds : undefined,
           },
-          this.controller.signal,
+          controller.signal,
         )) {
+          if (!current()) break
+          if (controller.signal.aborted) break
           if (ev.event === 'meta') {
             const sid = ev.data.sessionId as string | undefined
             if (sid && sid !== this.sessionId) {
@@ -143,9 +167,10 @@ export const useAskStore = defineStore('ask', {
               this.loadSessions().catch(() => void 0)
             }
             // 服务端已受理，附件从待发送区移除
-            if (atts.length) this.pending = []
+            if (atts.length) this.pending = this.pending.filter((a) => !atts.some((sent) => sent.id === a.id))
           } else if (ev.event === 'status') {
             live.stage = ev.data.stage
+            if (ev.data.stage === 'writing') live.mayHaveSideEffects = true
           } else if (ev.event === 'token') {
             live.stage = 'answering'
             live.content += ev.data.t ?? ''
@@ -153,6 +178,7 @@ export const useAskStore = defineStore('ask', {
             live.citations.push(ev.data as Citation)
           } else if (ev.event === 'artifact') {
             // 工具生成并入库的文件：立刻显示卡片，不必等回答结束
+            live.mayHaveSideEffects = true
             live.artifacts = [...(live.artifacts ?? []), ev.data as ChatArtifact]
             live.stage = 'answering'
           } else if (ev.event === 'done') {
@@ -164,29 +190,63 @@ export const useAskStore = defineStore('ask', {
               live.artifacts = ev.data.artifacts as ChatArtifact[]
             }
             live.tokens = ev.data.tokens
+            completed = true
+            live.status = 'completed'
+            break
           } else if (ev.event === 'error') {
-            this.error = ev.data.message ?? '回答失败，请重试'
+            if (Array.isArray(ev.data.artifacts)) live.artifacts = ev.data.artifacts
+            live.mayHaveSideEffects ||= ev.data.mayHaveSideEffects === true
+            live.status = 'failed'
+            throw new Error(ev.data.message ?? '回答失败，请稍后重试')
           }
         }
-        this.loadSessions().catch(() => void 0)
+        if (current() && !completed && !controller.signal.aborted) {
+          throw new Error('连接已中断：未收到完成确认，回答可能不完整')
+        }
+        if (current() && completed) this.loadSessions().catch(() => void 0)
       } catch (err) {
-        if ((err as Error).name !== 'AbortError') {
-          this.error = (err as Error).message
+        if (!current()) return
+        if (controller.signal.aborted) {
+          live.status = 'stopped'
+        } else {
+          live.status = live.status === 'failed' || err instanceof ApiError ? 'failed' : 'interrupted'
+          live.error = (err as Error).message
+          this.error = live.error
         }
       } finally {
-        live.streaming = false
-        live.stage = undefined
-        this.streaming = false
-        this.controller = null
+        if (current()) {
+          if (!completed && controller.signal.aborted) live.status = 'stopped'
+          live.streaming = false
+          live.stage = undefined
+          this.streaming = false
+          this.controller = null
+        }
       }
     },
 
     stop() {
       this.controller?.abort()
+      for (const message of this.messages) {
+        if (!message.streaming) continue
+        message.status = 'stopped'
+        message.streaming = false
+        message.stage = undefined
+      }
     },
 
+    restoreQuestion(id: string) {
+      if (this.streaming) return null
+      const request = this.messages.find((m) => m.id === id)?.request
+      if (!request) return null
+      this.pending = [...request.attachments]
+      return { query: request.query, collectionIds: [...request.collectionIds] }
+    },
+
+    /** 会话切换（退出 / 换账号 / 切服务器）时清空对话与历史列表。 */
     reset() {
       this.newSession()
+      this.sessions = []
+      this.error = null
     },
   },
 })

@@ -19,7 +19,7 @@ from fastapi.responses import FileResponse
 
 from app.api.deps import AuthUser, current_user, get_db
 from app.config import settings
-from app.errors import DuplicateContent, InvalidInput, NotFound
+from app.errors import AppError, DuplicateContent, InvalidInput, NotFound
 from app.infra.db import Database
 from app.infra.fileparse import OPAQUE_EXTS, SUPPORTED_EXTS
 from app.infra.filestore import FileStore
@@ -36,6 +36,11 @@ from app.schemas.models import (
 )
 
 router = APIRouter(prefix="/items", tags=["items"])
+
+
+class ContentConflict(AppError):
+    status_code = 409
+    code = "content_conflict"
 
 
 def _base_name(filename: str) -> str:
@@ -58,6 +63,7 @@ def _to_item_out(item: dict) -> dict:
         "updatedAt": item["updated_at"],
         "analysisStatus": item["analysis_status"],
         "analysisVersion": item["analysis_version"],
+        "contentVersion": item.get("content_version", 1),
         "embeddingStatus": item.get("embedding_status", "pending"),
         "userPinned": item["user_pinned"],
         "fileName": item.get("file_name"),
@@ -347,9 +353,15 @@ async def patch_item(
 ) -> dict:
     normalized = normalize(body.body_md) if body.body_md is not None else None
     async with db.tx(auth.id) as conn:
-        current = await records_repo.get_item(conn, item_id, with_analysis=False)
+        # 锁覆盖版本检查、写入和任务投递，不能先读版本再无条件写入。
+        current = await records_repo.get_item(conn, item_id, with_analysis=False, for_update=True)
         if not current:
             raise NotFound("记录不存在或已删除")
+        if body.content_version is not None and body.content_version != current["content_version"]:
+            raise ContentConflict(
+                "记录已在其他位置修改，本地编辑内容仍保留，请对比最新版本",
+                detail={"contentVersion": current["content_version"]},
+            )
         body_changed = normalized is not None and normalized != current["body_md"]
         item = await records_repo.patch_item(
             conn,
@@ -358,6 +370,7 @@ async def patch_item(
             body_md=normalized if body_changed else None,
             kind=body.kind,
             tags=body.tags,
+            content_version=current["content_version"],
             body_search_text=segment(normalized) if body_changed and normalized is not None else None,
             body_hash=content_hash(normalized) if body_changed and normalized is not None else None,
         )

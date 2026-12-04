@@ -91,16 +91,18 @@ async def create_item(
     return None, await cur.fetchone()
 
 
-async def get_item(conn: AsyncConnection, item_id: UUID, *, with_analysis: bool = True) -> dict | None:
+async def get_item(
+    conn: AsyncConnection, item_id: UUID, *, with_analysis: bool = True, for_update: bool = False
+) -> dict | None:
     cur = await conn.execute(
         """
         select id, kind, title, body_md, raw_input, source_channel, source_url, tags,
-               content_hash, body_hash, captured_at, updated_at, analysis_status, analysis_version,
+               content_hash, body_hash, captured_at, updated_at, analysis_status, analysis_version, content_version,
                embedding_status, user_pinned, file_name, mime_type, file_size, file_ext,
                parse_error, collection_id
         from items
         where id = %s and deleted_at is null
-        """,
+        """ + (" for update" if for_update else ""),
         (str(item_id),),
     )
     item = await cur.fetchone()
@@ -116,7 +118,7 @@ async def get_item(conn: AsyncConnection, item_id: UUID, *, with_analysis: bool 
 _ITEM_LIST_COLUMNS = """
     i.id, i.kind, i.title, i.body_md, i.raw_input, i.source_channel, i.source_url, i.tags,
     i.content_hash, i.body_hash, i.captured_at, i.updated_at, i.analysis_status,
-    i.analysis_version, i.embedding_status, i.user_pinned, i.file_name, i.mime_type,
+    i.analysis_version, i.content_version, i.embedding_status, i.user_pinned, i.file_name, i.mime_type,
     i.file_size, i.file_ext, i.parse_error, i.collection_id,
     a.summary as a_summary, a.key_points as a_key_points,
     a.todos_extracted as a_todos_extracted, a.confidence as a_confidence,
@@ -215,14 +217,15 @@ async def patch_item(
     tags: list[str] | None,
     body_search_text: str | None = None,
     body_hash: str | None = None,
+    content_version: int | None = None,
 ) -> dict | None:
     """更新用户可编辑字段。
 
     只有标题、类型或标签被手工修改时才锁定模型元数据；正文变化会使分析、
     向量和关联失效，由 API 在同一事务内投递新的 ingest 任务。
     """
-    sets = ["updated_at = now()"]
-    params: dict[str, Any] = {"id": str(item_id)}
+    sets = ["updated_at = now()", "content_version = content_version + 1"]
+    params: dict[str, Any] = {"id": str(item_id), "content_version": content_version}
     pin_user = False
 
     if title is not None:
@@ -260,6 +263,7 @@ async def patch_item(
         f"""
         update items set {", ".join(sets)}
         where id = %(id)s and deleted_at is null
+          and (%(content_version)s::bigint is null or content_version = %(content_version)s)
         returning id
         """,
         params,

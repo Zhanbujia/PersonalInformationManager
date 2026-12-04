@@ -11,14 +11,13 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Header, Query
 
 from app.agents.digest.generate import default_period
 from app.api.deps import AuthUser, current_user, get_db, get_worker_db
 from app.errors import InvalidInput, NotFound
 from app.infra.db import Database
 from app.repo import digests as digest_repo
-from app.repo import infra as infra_repo
 from app.schemas.models import DigestCreateIn, DigestOut
 
 router = APIRouter(prefix="/digests", tags=["digests"])
@@ -28,7 +27,8 @@ router = APIRouter(prefix="/digests", tags=["digests"])
 async def create_digest(
     body: DigestCreateIn,
     auth: AuthUser = Depends(current_user),
-    db: Database = Depends(get_db),
+    worker_db: Database = Depends(get_worker_db),
+    request_key: str | None = Header(default=None, alias="Idempotency-Key", max_length=128),
 ) -> dict:
     if body.kind == "todo_review":
         raise InvalidInput("待办整理请用 GET /todos/grouped，不需要生成总结")
@@ -45,16 +45,10 @@ async def create_digest(
     if (end - start).days > 400:
         raise InvalidInput("时间范围太长，请控制在一年以内")
 
-    async with db.tx(auth.id) as conn:
-        job_id = await infra_repo.enqueue(
-            conn,
-            kind="digest",
-            payload={
-                "userId": str(auth.id),
-                "kind": body.kind,
-                "periodStart": start.isoformat(),
-                "periodEnd": end.isoformat(),
-            },
+    async with worker_db.system_tx() as conn:
+        job_id = await digest_repo.enqueue_digest(
+            conn, user_id=auth.id, kind=body.kind, start=start, end=end,
+            request_key=request_key,
         )
     return {"jobId": job_id, "digestId": None, "estimatedSeconds": 45}
 
@@ -72,19 +66,14 @@ async def job_status(
     而这里只暴露状态与产出 id，不返回 payload 内容。
     """
     async with worker_db.system_tx() as conn:
-        row = await infra_repo.job_progress(conn, job_id)
+        row = await digest_repo.job_progress(conn, job_id, auth.id)
     if not row:
         raise NotFound("任务不存在")
 
-    payload_user = None
     result = row.get("result") or {}
-    if result:
-        payload_user = result.get("userId")
-    if payload_user and payload_user != str(auth.id):
-        # 不是自己的任务，一律当作不存在
-        raise NotFound("任务不存在")
-
-    status = "done" if row["finished_at"] else ("failed" if row["attempts"] >= row["max_attempts"] else "running")
+    status = "running"
+    if row["finished_at"]:
+        status = "done" if result.get("digestId") else "failed"
     return {
         "jobId": row["id"],
         "kind": row["kind"],
@@ -107,19 +96,23 @@ async def get_digest(
     return _to_out(row)
 
 
-@router.get("", response_model=list[DigestOut])
+@router.get("", response_model=list[DigestOut] | dict)
 async def list_digests(
     auth: AuthUser = Depends(current_user),
     db: Database = Depends(get_db),
     limit: int = Query(default=20, ge=1, le=100),
-) -> list[dict]:
+    offset: int = Query(default=0, ge=0),
+    paginated: bool = False,
+) -> list[dict] | dict:
     async with db.tx(auth.id) as conn:
-        rows = await digest_repo.list_digests(conn, limit=limit)
+        rows = await digest_repo.list_digests(conn, limit=limit + 1, offset=offset)
         full = []
-        for r in rows:
+        for r in rows[:limit]:
             item = await digest_repo.get_digest(conn, r["id"])
             if item:
                 full.append(_to_out(item))
+    if paginated:
+        return {"items": full, "hasMore": len(rows) > limit, "offset": offset, "limit": limit}
     return full
 
 

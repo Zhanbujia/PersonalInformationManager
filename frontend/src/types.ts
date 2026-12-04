@@ -235,6 +235,11 @@ export interface ChatMessage {
   attachments?: ChatAttachment[]
   artifacts?: ChatArtifact[]
   streaming?: boolean
+  status?: 'streaming' | 'completed' | 'stopped' | 'interrupted' | 'failed'
+  error?: string
+  /** 仅用于恢复输入，不自动重放可能产生副作用的请求。 */
+  request?: { query: string; attachments: ChatAttachment[]; collectionIds: string[] }
+  mayHaveSideEffects?: boolean
   stage?: string
   tokens?: { in: number; out: number }
   /** 本次问答限定的知识分类 id 列表（null=不限） */

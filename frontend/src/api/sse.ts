@@ -11,7 +11,7 @@
  * 正确做法：fetch + ReadableStream 手动解析 SSE 帧。
  */
 
-import { authHeaders } from './client'
+import { ApiError, authHeaders, getToken } from './client'
 import { getApiBase } from './endpoint'
 
 export interface SseEvent {
@@ -32,6 +32,13 @@ export async function* streamAsk(
   payload: AskPayload,
   signal: AbortSignal,
 ): AsyncGenerator<SseEvent, void, unknown> {
+  const token = getToken()
+  const base = getApiBase()
+  const assertOwner = () => {
+    if (token !== getToken() || base !== getApiBase()) {
+      throw new Error('登录状态或服务器已切换，本轮回答已中断')
+    }
+  }
   let res: Response
   try {
     res = await fetch(`${getApiBase()}/ask`, {
@@ -45,9 +52,15 @@ export async function* streamAsk(
     throw new Error('连不上服务器，请检查服务器地址或网络')
   }
 
+  assertOwner()
   if (!res.ok || !res.body) {
     const text = await res.text().catch(() => '')
-    throw new Error(`问答请求失败：${res.status} ${text.slice(0, 200)}`)
+    let message = `问答请求失败（${res.status}）`
+    try {
+      const body = JSON.parse(text)
+      message = body.message ?? body.detail?.message ?? message
+    } catch { /* 不展示原始代理错误页。 */ }
+    throw new ApiError(res.status, 'ask_failed', message)
   }
 
   const reader = res.body.getReader()
@@ -57,19 +70,26 @@ export async function* streamAsk(
   try {
     for (;;) {
       const { value, done } = await reader.read()
+      assertOwner()
+      if (signal.aborted) throw new DOMException('请求已停止', 'AbortError')
       if (done) break
       buffer += decoder.decode(value, { stream: true })
 
-      // SSE 用空行分隔事件；一次 read 可能拿到半个事件，所以要留残余
-      let idx: number
-      while ((idx = buffer.indexOf('\n\n')) >= 0) {
-        const raw = buffer.slice(0, idx)
-        buffer = buffer.slice(idx + 2)
+      // 同时支持 LF / CRLF；分隔符也可能跨网络分块。
+      let separator: RegExpExecArray | null
+      while ((separator = /\r?\n\r?\n/.exec(buffer))) {
+        const raw = buffer.slice(0, separator.index)
+        buffer = buffer.slice(separator.index + separator[0].length)
         const parsed = parseFrame(raw)
-        if (parsed) yield parsed
+        if (parsed) {
+          yield parsed
+          if (parsed.event === 'done' || parsed.event === 'error') return
+        }
       }
     }
+    throw new Error('连接已中断：未收到完成确认，回答可能不完整')
   } finally {
+    await reader.cancel().catch(() => void 0)
     reader.releaseLock()
   }
 }

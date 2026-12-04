@@ -56,6 +56,47 @@ export function setUnauthorizedHandler(fn: () => void): void {
   onUnauthorized = fn
 }
 
+/**
+ * 会话代次：退出登录、401、切服务器时递增。
+ *
+ * 异步请求回来时先比对自己出发时的代次，代次不符就丢弃结果。
+ * 只清 store 不够——在途请求仍可能在下一个账号登录后回写旧数据。
+ */
+let sessionEpoch = 0
+const sessionResetListeners = new Set<() => void>()
+
+export function captureSession(): number {
+  return sessionEpoch
+}
+
+export function isSessionCurrent(epoch: unknown): boolean {
+  return epoch === sessionEpoch
+}
+
+export function assertSession(epoch: unknown): void {
+  if (epoch !== sessionEpoch) {
+    throw new ApiError(0, 'session_changed', '登录状态已变化，请在当前账号重新操作')
+  }
+}
+
+/** 注册“会话切换时清空用户态”的回调；返回取消注册函数。 */
+export function onSessionReset(fn: () => void): () => void {
+  sessionResetListeners.add(fn)
+  return () => sessionResetListeners.delete(fn)
+}
+
+/** 递增代次并通知所有业务 store 清空。重复调用是安全的。 */
+export function resetSession(): void {
+  sessionEpoch++
+  for (const fn of sessionResetListeners) {
+    try {
+      fn()
+    } catch {
+      // 某个 store 清理失败不能阻断其它 store
+    }
+  }
+}
+
 async function handleResponse<T>(res: Response): Promise<T> {
   if (res.status === 401) {
     setToken(null)

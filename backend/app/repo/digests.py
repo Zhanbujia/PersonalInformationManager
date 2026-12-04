@@ -13,6 +13,46 @@ from uuid import UUID
 from psycopg import AsyncConnection
 
 
+async def enqueue_digest(conn, *, user_id: UUID, kind: str, start: date, end: date,
+                         request_key: str | None) -> int:
+    from app.errors import InvalidInput
+    from app.repo.infra import enqueue
+
+    payload = {"userId": str(user_id), "kind": kind,
+               "periodStart": start.isoformat(), "periodEnd": end.isoformat()}
+    if request_key:
+        # 同账号同请求串行化；唯一索引同时防止其它入口绕过锁。
+        await conn.execute("select pg_advisory_xact_lock(hashtextextended(%s, 0))",
+                           (f"digest:{user_id}:{request_key}",))
+        cur = await conn.execute(
+            "select id, payload from jobs where kind = 'digest' "
+            "and payload->>'userId' = %s and payload->>'requestKey' = %s",
+            (str(user_id), request_key),
+        )
+        existing = await cur.fetchone()
+        if existing:
+            if any(existing["payload"].get(k) != v for k, v in payload.items()):
+                raise InvalidInput("同一请求标识不能用于不同回顾")
+            return existing["id"]
+        payload["requestKey"] = request_key
+    return await enqueue(conn, kind="digest", payload=payload)
+
+
+async def job_progress(conn, job_id: int, user_id: UUID) -> dict | None:
+    cur = await conn.execute(
+        "select id, kind, attempts, max_attempts, finished_at, last_error, result "
+        "from jobs where id = %s and kind = 'digest' and payload->>'userId' = %s",
+        (job_id, str(user_id)),
+    )
+    return await cur.fetchone()
+
+
+async def digest_for_job(conn, job_id: int) -> UUID | None:
+    cur = await conn.execute("select id from digests where source_job_id = %s", (job_id,))
+    row = await cur.fetchone()
+    return row["id"] if row else None
+
+
 async def collect_stats(conn: AsyncConnection, start: date, end: date) -> dict:
     """一份总结所需的全部原始数字。
 
@@ -140,17 +180,24 @@ async def insert_digest(
     model: str | None,
     prompt_version: str,
     evidence: list[dict],
+    source_job_id: int | None = None,
 ) -> UUID:
     """写总结 + 证据快照，同一事务。
 
     证据里存 `item_version`（当时的 analysis_version）。
     结论只对生成它的那个版本负责：记录后来被重新分析，总结会被触发器标记为过期。
     """
+    if source_job_id is not None:
+        await conn.execute("select pg_advisory_xact_lock(%s)", (source_job_id,))
+        existing = await digest_for_job(conn, source_job_id)
+        if existing:
+            return existing
     cur = await conn.execute(
         """
         insert into digests (user_id, kind, period_start, period_end, content_md,
-                             stats, action_items, model, prompt_version)
-        values (%s, %s, %s, %s, %s, %s::jsonb, %s::jsonb, %s, %s)
+                             stats, action_items, model, prompt_version, source_job_id)
+        values (%s, %s, %s, %s, %s, %s::jsonb, %s::jsonb, %s, %s, %s)
+        on conflict (source_job_id) do update set source_job_id = excluded.source_job_id
         returning id
         """,
         (
@@ -163,6 +210,7 @@ async def insert_digest(
             json.dumps(action_items, ensure_ascii=False, default=str),
             model,
             prompt_version,
+            source_job_id,
         ),
     )
     digest_id = (await cur.fetchone())["id"]
@@ -196,17 +244,17 @@ async def get_digest(conn: AsyncConnection, digest_id: UUID) -> dict | None:
     return await cur.fetchone()
 
 
-async def list_digests(conn: AsyncConnection, limit: int = 20) -> list[dict]:
+async def list_digests(conn: AsyncConnection, limit: int = 20, offset: int = 0) -> list[dict]:
     cur = await conn.execute(
         """
         select id, kind, period_start, period_end, stale, created_at,
                left(content_md, 200) as preview
         from digests
         where user_id = current_user_id()
-        order by created_at desc
-        limit %s
+        order by created_at desc, id desc
+        limit %s offset %s
         """,
-        (limit,),
+        (limit, offset),
     )
     return await cur.fetchall()
 

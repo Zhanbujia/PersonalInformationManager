@@ -1,10 +1,13 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { onBeforeRouteLeave, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
+import { useAuthStore } from '@/stores/auth'
 import AppIcon from '@/components/AppIcon.vue'
-import { useItemsStore } from '@/stores/items'
+import { useItemsStore, captureItemsSession, isItemsSessionCurrent } from '@/stores/items'
+import { getApiBase } from '@/api/endpoint'
 
+const auth = useAuthStore()
 const store = useItemsStore()
 const router = useRouter()
 
@@ -12,72 +15,319 @@ const title = ref('')
 const text = ref('')
 const kind = ref('note')
 const submitting = ref(false)
+const submittedDraft = ref('')
 const textarea = ref<HTMLTextAreaElement | null>(null)
 
-/** 暂存：只放 localStorage，不入库——避免产生"假记录"，刷新/重开页面仍可继续写。 */
-const DRAFT_KEY = 'pim.capture.draft'
+const LEGACY_DRAFT_KEY = 'pim.capture.draft'
 interface Draft {
   title: string
   text: string
   kind: string
   savedAt: number
+  revision?: string
 }
-/** 有暂存且尚未被处理时为 true，用于展示"丢弃"入口 */
+const ownerServer = ref('')
+const conflictDraft = ref<Draft | null>(null)
+let persistedRaw: string | null = null
+let legacyKey = LEGACY_DRAFT_KEY
+const tabId = crypto.randomUUID()
+let draftSequence = 0
+const titleExpanded = ref(false)
+const hasContent = computed(() => title.value.length > 0 || text.value.length > 0)
 const hasDraft = ref(false)
 const draftTime = ref('')
+const draftError = ref('')
+const legacyAvailable = ref(false)
+const legacyRaw = ref('')
+const legacyIsBackup = ref(false)
+const ownerId = ref<string | null>(null)
+let persisted = ''
+let storageBlocked = false
+let disposed = false
+const composing = ref(false)
+const recoveryDrafts = new Map<string, Draft>()
+const snapshot = () => JSON.stringify({ title: title.value, text: text.value, kind: kind.value })
+const draftOwner = () => `${ownerServer.value}:${ownerId.value}`
+const draftKey = () => ownerId.value ? `${LEGACY_DRAFT_KEY}:v2:${encodeURIComponent(ownerServer.value)}:${encodeURIComponent(ownerId.value)}` : null
+
+function preserveConflict(raw: string | null): boolean {
+  if (raw === persistedRaw) return false
+  const key = draftKey()!
+  const local: Draft = { title: title.value, text: text.value, kind: kind.value, savedAt: Date.now(), revision: `${tabId}:${++draftSequence}` }
+  // 每个 tab 独立备份，不覆盖共享草稿；刷新后仍能手动导入这份副本。
+  localStorage.setItem(`${key}:conflict:${tabId}`, JSON.stringify(local))
+  conflictDraft.value = raw ? parseDraft(raw) : { title: '', text: '', kind: 'note', savedAt: Date.now() }
+  reportDraftError('另一标签页已更新草稿。两份内容均保留，请明确选择后继续保存。')
+  return true
+}
+
+function resolveDraftConflict(useLocal: boolean) {
+  if (!conflictDraft.value) return
+  try {
+    const raw = localStorage.getItem(draftKey()!)
+    // 决策期间另一页再更新时，重新展示最新冲突，不悄悄覆盖。
+    const latest = raw ? parseDraft(raw) : null
+    if ((latest?.revision ?? '') !== (conflictDraft.value.revision ?? '')) {
+      preserveConflict(raw)
+      return
+    }
+    if (raw) localStorage.setItem(`${draftKey()}:conflict:${crypto.randomUUID()}`, raw)
+    localStorage.setItem(`${draftKey()}:conflict:${crypto.randomUUID()}`, JSON.stringify({ title: title.value, text: text.value, kind: kind.value, savedAt: Date.now() }))
+    persistedRaw = raw
+    if (!useLocal) applyDraft(conflictDraft.value)
+    conflictDraft.value = null
+    persisted = ''
+    saveDraft(true)
+  } catch { reportDraftError('冲突副本保存失败，两份内容尚未合并，请先复制备份。') }
+}
+
+function onDraftStorage(event: StorageEvent) {
+  if (event.key !== draftKey() || event.storageArea !== localStorage) return
+  try { preserveConflict(localStorage.getItem(draftKey()!)) }
+  catch { reportDraftError('跨标签页草稿读取失败，请先复制当前内容备份。') }
+}
 
 function draftLabel(ts: number): string {
-  const d = new Date(ts)
-  const today = new Date()
-  const sameDay = d.toDateString() === today.toDateString()
-  const hh = String(d.getHours()).padStart(2, '0')
-  const mm = String(d.getMinutes()).padStart(2, '0')
-  return sameDay ? `今天 ${hh}:${mm}` : `${d.getMonth() + 1}/${d.getDate()} ${hh}:${mm}`
+  return new Date(ts).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 }
 
-function saveDraft(): void {
-  if (!text.value.trim() && !title.value.trim()) {
-    ElMessage.info('还没有可暂存的内容')
-    return
+function reportDraftError(message: string) {
+  if (draftError.value !== message) ElMessage.error(message)
+  draftError.value = message
+}
+
+function saveDraft(manual = false): boolean {
+  const key = draftKey()
+  if (!key) {
+    if (hasContent.value) reportDraftError('未登录，草稿尚未保存。请先复制内容备份。')
+    return !hasContent.value
   }
-  const draft: Draft = { title: title.value, text: text.value, kind: kind.value, savedAt: Date.now() }
+  if (storageBlocked) {
+    reportDraftError('原草稿无法读取，为避免覆盖已停止自动保存。请复制当前内容备份后重新打开。')
+    return false
+  }
+  if (conflictDraft.value) return false
+  try { if (preserveConflict(localStorage.getItem(key))) return false }
+  catch { reportDraftError('读取草稿版本失败，请先复制备份。'); return false }
+  const current = snapshot()
+  if (current === persisted && !draftError.value) {
+    if (manual) ElMessage.success('草稿已保存到本机')
+    return true
+  }
   try {
-    localStorage.setItem(DRAFT_KEY, JSON.stringify(draft))
-    hasDraft.value = true
-    draftTime.value = draftLabel(draft.savedAt)
-    ElMessage.success({ message: '已暂存，下次打开可继续写', duration: 2000 })
+    const savedAt = Date.now()
+    // 空表单也写入快照，避免清空后离页又恢复旧内容。
+    const raw = JSON.stringify({ title: title.value, text: text.value, kind: kind.value, savedAt, revision: `${tabId}:${++draftSequence}` })
+    localStorage.setItem(`${key}:conflict:${tabId}`, raw)
+    // localStorage 没有 CAS；独立 tab 副本确保即使同时写入也不会丢失任一份。
+    if (preserveConflict(localStorage.getItem(key))) return false
+    localStorage.setItem(key, raw)
+    persistedRaw = raw
+    persisted = current
+    if (ownerId.value) recoveryDrafts.delete(draftOwner())
+    hasDraft.value = hasContent.value
+    draftTime.value = draftLabel(savedAt)
+    draftError.value = ''
+    if (manual) ElMessage.success('草稿已保存到本机')
+    return true
   } catch {
-    ElMessage.error('暂存失败，浏览器存储不可用')
+    reportDraftError('草稿保存失败（存储不可用或已满），请重试或复制内容备份。')
+    return false
   }
 }
 
-function clearDraft(alsoClearForm = false): void {
-  localStorage.removeItem(DRAFT_KEY)
-  hasDraft.value = false
-  draftTime.value = ''
-  if (alsoClearForm) {
-    title.value = ''
-    text.value = ''
-  }
+function parseDraft(raw: string): Draft {
+  const draft = JSON.parse(raw)
+  if (!draft || typeof draft.text !== 'string' || typeof draft.title !== 'string' ||
+      !kinds.some((k) => k.value === draft.kind)) throw new Error('草稿格式无效')
+  return { ...draft, savedAt: Number.isFinite(draft.savedAt) ? draft.savedAt : Date.now() }
+}
+
+function applyDraft(draft: Draft) {
+  const wasRestoring = restoring
+  restoring = true
+  title.value = draft.title
+  text.value = draft.text
+  kind.value = draft.kind
+  titleExpanded.value = !!draft.title
+  hasDraft.value = hasContent.value
+  draftTime.value = draftLabel(draft.savedAt)
+  restoring = wasRestoring
 }
 
 function restoreDraft(): void {
+  const key = draftKey()
+  if (!key) return
   try {
-    const raw = localStorage.getItem(DRAFT_KEY)
-    if (!raw) return
-    const draft = JSON.parse(raw) as Draft
-    if (typeof draft.text !== 'string' || typeof draft.title !== 'string') return
-    if (!draft.text.trim() && !draft.title.trim()) return
-    title.value = draft.title
-    text.value = draft.text
-    if (kinds.some((k) => k.value === draft.kind)) kind.value = draft.kind
-    hasDraft.value = true
-    draftTime.value = draftLabel(draft.savedAt || Date.now())
-    ElMessage.info({ message: `已恢复 ${draftTime.value} 的暂存`, duration: 2600 })
+    const raw = localStorage.getItem(key)
+    persistedRaw = raw
+    if (raw) applyDraft(parseDraft(raw))
+    persisted = snapshot()
+    const recovery = ownerId.value ? recoveryDrafts.get(draftOwner()) : undefined
+    if (recovery) {
+      applyDraft(recovery)
+      draftError.value = '已恢复当前页面内未落盘的内容，请重试保存。'
+    }
+    const candidates = [`${key}:conflict:${tabId}`,
+      ...Object.keys(localStorage).filter(k => k.startsWith(`${key}:conflict:`)),
+      `${LEGACY_DRAFT_KEY}:${encodeURIComponent(ownerId.value!)}`, LEGACY_DRAFT_KEY]
+    /**
+     * 只提示「比当前草稿更新且内容不同」的备份。
+     *
+     * 每次编辑都会写一份本 tab 快照，若不比较时间，几天前的旧副本会一直被当成
+     * 「旧版草稿」弹出来，用户反而容易把旧内容导回来。旧版无账号归属草稿没有
+     * 可比时间，单独保留原来的提示。
+     */
+    const baseTime = raw ? (() => { try { return parseDraft(raw).savedAt } catch { return 0 } })() : 0
+    const currentShape = snapshot()
+    const backups = candidates
+      .filter(k => k.startsWith(`${key}:conflict:`))
+      .map(kap => {
+        try {
+          const draft = parseDraft(localStorage.getItem(kap) || '')
+          return { kap, draft }
+        } catch { return null }
+      })
+      .filter((x): x is { kap: string; draft: Draft } => !!x)
+      .filter(x => x.draft.savedAt > baseTime
+        && JSON.stringify({ title: x.draft.title, text: x.draft.text, kind: x.draft.kind }) !== currentShape)
+      .sort((a, b) => b.draft.savedAt - a.draft.savedAt)
+    const legacyCandidate = [`${LEGACY_DRAFT_KEY}:${encodeURIComponent(ownerId.value!)}`, LEGACY_DRAFT_KEY]
+      .find(k => !!localStorage.getItem(k))
+    if (backups.length) {
+      legacyKey = backups[0]!.kap
+      legacyIsBackup.value = true
+    } else if (legacyCandidate) {
+      legacyKey = legacyCandidate
+      legacyIsBackup.value = false
+    } else {
+      legacyKey = LEGACY_DRAFT_KEY
+      legacyIsBackup.value = false
+    }
+    legacyRaw.value = localStorage.getItem(legacyKey) || ''
+    legacyAvailable.value = !!legacyRaw.value
   } catch {
-    // 坏数据直接忽略，不阻断页面
+    storageBlocked = true
+    reportDraftError('读取草稿失败，原数据未覆盖。请勿清理浏览器数据，当前输入请另行备份。')
   }
 }
+
+function importLegacyDraft() {
+  if (submitting.value || !ownerId.value) return
+  const prompt = legacyIsBackup.value
+    ? '当前内容会另存一份副本，然后用这份更新的本机备份替换编辑器。是否继续？'
+    : '旧版草稿没有账号归属，仅在确认属于你时导入。当前编辑内容将被替换，是否继续？'
+  if (!window.confirm(prompt)) return
+  if (!saveDraft()) return
+  try {
+    const draft = parseDraft(legacyRaw.value)
+    const previous = { title: title.value, text: text.value, kind: kind.value, savedAt: Date.now() }
+    localStorage.setItem(`${draftKey()}:conflict:${crypto.randomUUID()}`, JSON.stringify(previous))
+    applyDraft(draft)
+    if (!saveDraft()) {
+      applyDraft(previous)
+      return
+    }
+    // 只有新账号草稿落盘成功后才删除旧数据。
+    localStorage.removeItem(legacyKey)
+    legacyAvailable.value = false
+    ElMessage.success(legacyIsBackup.value ? '已恢复本机备份' : '旧版草稿已导入当前账号')
+  } catch {
+    reportDraftError('旧版草稿导入或清理失败，旧数据仍保留，请勿清理浏览器数据。')
+  }
+}
+
+function clearDraft(ask = true): boolean {
+  if (ask && !window.confirm('丢弃当前正文、标题和本机草稿？此操作无法撤销。')) return false
+  const key = draftKey()
+  try {
+    if (conflictDraft.value || (key && preserveConflict(localStorage.getItem(key)))) return false
+    if (key) {
+      localStorage.removeItem(key)
+      localStorage.removeItem(`${key}:conflict:${tabId}`)
+    }
+    persistedRaw = null
+    if (ownerId.value) recoveryDrafts.delete(draftOwner())
+  } catch {
+    reportDraftError('草稿删除失败，内容仍保留，请重试。')
+    return false
+  }
+  restoring = true
+  title.value = ''
+  text.value = ''
+  kind.value = 'note'
+  titleExpanded.value = false
+  hasDraft.value = false
+  draftTime.value = ''
+  draftError.value = ''
+  persisted = snapshot()
+  storageBlocked = false
+  restoring = false
+  return true
+}
+
+// 同步监听保证切页、切后台及中文输入期间不依赖防抖定时器。
+watch([title, text, kind], () => {
+  if (!restoring) saveDraft()
+}, { flush: 'sync' })
+let restoring = false
+watch(() => [auth.user?.id ?? null, getApiBase()] as const, ([id, server]) => {
+  if (ownerId.value === id && ownerServer.value === server) return
+  if (ownerId.value && !saveDraft()) {
+    recoveryDrafts.set(draftOwner(), { title: title.value, text: text.value, kind: kind.value, savedAt: Date.now() })
+    window.prompt('原账号草稿保存失败，请复制以下内容备份后再继续。不会将其写入新账号。', `${title.value}\n\n${text.value}`)
+  }
+  restoring = true
+  ownerId.value = id
+  ownerServer.value = server
+  persistedRaw = null
+  conflictDraft.value = null
+  title.value = ''
+  text.value = ''
+  kind.value = 'note'
+  titleExpanded.value = false
+  hasDraft.value = false
+  draftTime.value = ''
+  draftError.value = ''
+  legacyAvailable.value = false
+  legacyRaw.value = ''
+  legacyIsBackup.value = false
+  storageBlocked = false
+  persisted = snapshot()
+  restoreDraft()
+  restoring = false
+}, { flush: 'sync' })
+
+function beforeUnload(event: BeforeUnloadEvent) {
+  if (!saveDraft() || submitting.value || uploading.value) {
+    event.preventDefault()
+    event.returnValue = ''
+  }
+}
+function onVisibilityChange() {
+  if (document.visibilityState === 'hidden') saveDraft()
+}
+function onPageHide() { saveDraft() }
+
+onBeforeRouteLeave(() => {
+  if (submitting.value || uploading.value) {
+    ElMessage.warning('正在提交或上传，请等待完成后再离开')
+    return false
+  }
+  if (!saveDraft()) {
+    if (!hasContent.value) return true
+    return window.confirm('草稿尚未安全保存。请确认已经复制备份，仍要离开吗？原有草稿不会被删除。')
+  }
+  return true
+})
+onBeforeUnmount(() => {
+  saveDraft()
+  disposed = true
+  window.removeEventListener('beforeunload', beforeUnload)
+  window.removeEventListener('pagehide', onPageHide)
+  window.removeEventListener('storage', onDraftStorage)
+  document.removeEventListener('visibilitychange', onVisibilityChange)
+})
 
 const kinds = [
   { value: 'note', label: '备忘录', icon: 'pen', hint: '随手一句' },
@@ -88,7 +338,7 @@ const kinds = [
 
 /** 最近记的只显示文字记录：文件在资料库有自己的列表，两边不互相污染。 */
 const recent = computed(() => store.list.filter((i) => i.kind !== 'file').slice(0, 5))
-const canSubmit = computed(() => text.value.trim().length > 0 && !submitting.value)
+const canSubmit = computed(() => text.value.trim().length > 0 && ownerServer.value === getApiBase() && !!ownerId.value && !submitting.value && !uploading.value && !composing.value && !conflictDraft.value && snapshot() !== submittedDraft.value)
 const activeKind = computed(() => kinds.find((k) => k.value === kind.value) ?? kinds[0])
 
 const KIND_ICON: Record<string, string> = {
@@ -101,30 +351,49 @@ const KIND_ICON: Record<string, string> = {
 onMounted(() => {
   store.filters = {}
   store.fetch(true).catch(() => void 0)
+  restoring = true
+  ownerId.value = auth.user?.id ?? null
+  ownerServer.value = getApiBase()
+  persisted = snapshot()
   restoreDraft()
+  restoring = false
+  window.addEventListener('beforeunload', beforeUnload)
+  window.addEventListener('pagehide', onPageHide)
+  window.addEventListener('storage', onDraftStorage)
+  document.addEventListener('visibilitychange', onVisibilityChange)
 })
 
 async function submit() {
-  if (!canSubmit.value) return
+  if (!canSubmit.value || !ownerId.value) return
+  const session = captureItemsSession()
+  const submittedOwner = ownerId.value
+  const submittedSnapshot = snapshot()
+  saveDraft()
   submitting.value = true
   try {
     const created = await store.create(text.value, kind.value, title.value)
+    if (disposed || ownerId.value !== submittedOwner || !isItemsSessionCurrent(session)) return
     if (created === null) {
-      ElMessage.warning('这条之前记过了，已带你去原文')
-      if (store.lastDuplicate) router.push(`/notes?focus=${store.lastDuplicate}`)
+      ElMessage.warning('这条之前记过了，草稿保留，已带你去原文')
+      submitting.value = false
+      if (store.lastDuplicate) await router.push(`/notes?focus=${store.lastDuplicate}`)
       return
     }
-    text.value = ''
-    title.value = ''
-    clearDraft()
-    ElMessage.success({
-      message: '已记下，正在后台整理',
-      duration: 2200,
-    })
+    submittedDraft.value = submittedSnapshot
+    // 只清理本次提交的快照；账号切换或后续输入不能被异步响应清空。
+    if (snapshot() === submittedSnapshot && !clearDraft(false)) {
+      ElMessage.warning('记录已提交，但本机草稿未删除；请勿重复提交，可重试丢弃草稿')
+    }
+    ElMessage.success({ message: '已记下，正在后台整理', duration: 2200 })
+    if (store.refreshError) ElMessage.warning(store.refreshError)
+    submitting.value = false
     await nextTick()
     textarea.value?.focus()
   } catch (err) {
-    ElMessage.error((err as Error).message)
+    if (!disposed && ownerId.value === submittedOwner && isItemsSessionCurrent(session)) {
+      saveDraft()
+      ElMessage.error(`${(err as Error).message || '提交失败'}；内容仍保留，可稍后重试`)
+    }
   } finally {
     submitting.value = false
   }
@@ -133,28 +402,41 @@ async function submit() {
 const fileInput = ref<HTMLInputElement | null>(null)
 const uploading = ref(false)
 const accept =
-  '.pdf,.docx,.xlsx,.pptx,.txt,.md,.markdown,.csv,.tsv,.json,.log,.yaml,.yml,.html,.htm,.xml'
+  '.pdf,.docx,.xlsx,.pptx,.txt,.md,.markdown,.csv,.tsv,.json,.log,.yaml,.yml,.html,.htm,.xml,.png,.jpg,.jpeg,.webp,.gif,.bmp,.heic,.heif'
 
 function pickFile() {
-  if (!uploading.value) fileInput.value?.click()
+  if (!uploading.value && !submitting.value && ownerId.value) fileInput.value?.click()
 }
 
 async function onFileChange(e: Event) {
   const input = e.target as HTMLInputElement
   const file = input.files?.[0]
   input.value = '' // 清空，允许再次选择同一个文件
-  if (!file) return
+  if (!file || uploading.value || submitting.value || !ownerId.value) return
+  const extension = file.name.slice(file.name.lastIndexOf('.')).toLowerCase()
+  if (!accept.split(',').includes(extension)) {
+    ElMessage.error('暂不支持该文件格式，请选择支持的文档或图片')
+    return
+  }
+  const session = captureItemsSession()
+  const uploadOwner = ownerId.value
+  saveDraft()
   uploading.value = true
   try {
     const created = await store.upload(file)
+    if (disposed || ownerId.value !== uploadOwner || !isItemsSessionCurrent(session)) return
     if (created === null) {
+      uploading.value = false
       ElMessage.warning('这个文件之前上传过了，已带你去原记录')
       if (store.lastDuplicate) {
         router.push({ name: 'library', query: { open: store.lastDuplicate } })
       }
       return
     }
-    ElMessage.success('文件已存入资料库，正在后台解析和整理')
+    ElMessage.success(/\.(png|jpe?g|webp|gif|bmp|heic|heif)$/i.test(file.name)
+      ? '图片已存入资料库（暂不支持 OCR 文字抽取）'
+      : '文件已存入资料库，正在后台解析和整理')
+    if (store.refreshError) ElMessage.warning(store.refreshError)
   } catch (err) {
     ElMessage.error((err as Error).message)
   } finally {
@@ -164,7 +446,7 @@ async function onFileChange(e: Event) {
 
 function onKeydown(e: KeyboardEvent) {
   // Ctrl/Cmd + Enter 提交：记东西的人大多在键盘上
-  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+  if (!e.isComposing && !composing.value && (e.metaKey || e.ctrlKey) && e.key === 'Enter') {
     e.preventDefault()
     submit()
   }
@@ -199,10 +481,18 @@ function relTime(iso: string): string {
           </div>
         </div>
 
-        <label class="title-field">
+        <button class="title-toggle" type="button" :aria-expanded="titleExpanded" aria-controls="capture-title" :disabled="submitting" @click="titleExpanded = !titleExpanded">
+          {{ titleExpanded ? '收起标题' : title ? `标题：${title}` : '添加标题（可选）' }}
+          <span aria-hidden="true">{{ titleExpanded ? '−' : '+' }}</span>
+        </button>
+        <label v-show="titleExpanded" id="capture-title" class="title-field">
           <span class="title-label">标题</span>
           <input
             v-model="title"
+            :readonly="submitting"
+            @input="title = ($event.target as HTMLInputElement).value"
+            @compositionstart="composing = true"
+            @compositionend="composing = false"
             type="text"
             maxlength="60"
             placeholder="手填一个标题；留空则整理后自动生成"
@@ -215,6 +505,11 @@ function relTime(iso: string): string {
         <textarea
           ref="textarea"
           v-model="text"
+          :readonly="submitting"
+          @input="text = ($event.target as HTMLTextAreaElement).value"
+          @compositionstart="composing = true"
+          @compositionend="composing = false"
+          :aria-busy="submitting"
           rows="7"
           :placeholder="
             kind === 'todo'
@@ -234,6 +529,8 @@ function relTime(iso: string): string {
             class="type-chip"
             :class="{ active: kind === k.value }"
             :aria-pressed="kind === k.value"
+            :disabled="submitting"
+            type="button"
             @click="((kind = k.value), textarea?.focus())"
           >
             <AppIcon :name="k.icon" :size="14" />
@@ -241,20 +538,34 @@ function relTime(iso: string): string {
           </button>
         </div>
 
+        <div class="draft-status" :class="{ 'save-error': draftError }" :role="draftError ? 'alert' : 'status'" aria-live="polite">
+          <span>{{ draftError || (submitting ? '正在记下，请稍候…' : hasDraft ? `已自动保存到本机 · ${draftTime}` : '正文必填 · 标题可选 · 草稿仅存本机') }}</span>
+          <button v-if="draftError" class="more" type="button" @click="saveDraft(true)">重试保存</button>
+        </div>
+        <div v-if="conflictDraft" class="legacy-draft" role="alert">
+          <span>本页内容保留在编辑框；另一标签页版本：</span>
+          <pre style="white-space: pre-wrap; overflow-wrap: anywhere; max-width: 100%">{{ conflictDraft.title }}\n{{ conflictDraft.text }}</pre>
+          <button class="btn" type="button" @click="resolveDraftConflict(true)">保留本页版本（另一份留作副本）</button>
+          <button class="btn" type="button" @click="resolveDraftConflict(false)">使用另一版本（本页留作副本）</button>
+        </div>
+        <div v-if="store.refreshError" class="legacy-draft" role="status">
+          {{ store.refreshError }} <button class="btn" type="button" @click="store.fetch(true).then(() => store.refreshError = '', () => undefined)">只刷新列表</button>
+        </div>
+        <div v-if="legacyAvailable" class="legacy-draft">
+          <span>{{ legacyIsBackup ? '发现比当前更新的本机备份，可恢复查看。' : '发现旧版无账号归属草稿，确认属于你后可导入。' }}</span>
+          <button class="btn" type="button" :disabled="submitting" @click="importLegacyDraft">{{ legacyIsBackup ? '恢复这份备份' : '导入旧草稿' }}</button>
+        </div>
         <div class="editor-foot">
-          <span class="tiny muted keyboard-hint">
-            ⌘/Ctrl + Enter 提交
-            <template v-if="hasDraft"> · 有暂存（{{ draftTime }}）</template>
-          </span>
+          <span class="tiny muted keyboard-hint">Ctrl / Cmd + Enter 提交</span>
           <div class="foot-right">
-            <button v-if="hasDraft" class="btn draft-discard" type="button" title="丢弃暂存并清空当前内容" @click="clearDraft(true)">
+            <button v-if="hasDraft || hasContent || draftError" class="btn draft-discard" type="button" :disabled="submitting" title="丢弃暂存并清空当前内容" @click="clearDraft()">
               丢弃暂存
             </button>
-            <button class="btn draft-btn" type="button" :disabled="submitting" title="暂存当前内容，下次打开可继续写" @click="saveDraft">
+            <button class="btn draft-btn" type="button" :disabled="submitting" title="暂存当前内容，下次打开可继续写" @click="saveDraft(true)">
               <AppIcon name="clip" :size="14" />
               暂存
             </button>
-            <button class="btn file-btn" type="button" :disabled="uploading" @click="pickFile">
+            <button class="btn file-btn" type="button" :disabled="uploading || submitting || !ownerId" @click="pickFile">
               <AppIcon name="upload" :size="14" />
               {{ uploading ? '上传中…' : '上传文件 → 资料库' }}
             </button>
@@ -269,7 +580,7 @@ function relTime(iso: string): string {
 
       <p class="file-note tiny muted">
         <AppIcon name="folder" :size="13" />
-        文字会进「备忘录」，文档 / 图片会进「资料库」，互不打乱。
+        文字进「备忘录」，文档 / 图片进「资料库」；图片暂不做 OCR 文字抽取。
       </p>
     </div>
 
@@ -360,6 +671,48 @@ function relTime(iso: string): string {
 .prompt-sub {
   margin-top: 1px;
 }
+.title-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  max-width: 100%;
+  min-height: 44px;
+  padding: 6px 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.draft-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 12px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.save-error { color: var(--danger); }
+.save-error .more { color: inherit; flex-shrink: 0; min-height: 44px; }
+.legacy-draft {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.composer button:focus-visible {
+  outline: 2px solid var(--green);
+  outline-offset: 3px;
+}
+.composer button:disabled { cursor: not-allowed; opacity: 0.55; }
 .title-field {
   display: flex;
   align-items: center;
@@ -609,9 +962,21 @@ function relTime(iso: string): string {
     min-width: 0;
   }
   .composer {
+    display: flex;
+    flex-direction: column;
     padding: 14px;
     min-width: 0;
+    background: linear-gradient(165deg, var(--surface), var(--surface-2));
   }
+  .composer-head { order: 0; margin-bottom: 4px; }
+  .prompt-sub { display: none; }
+  .title-toggle { order: 1; width: 100%; }
+  .composer textarea { order: 2; }
+  .title-field { order: 3; margin: 12px 0 0; }
+  .type-row { order: 4; }
+  .draft-status { order: 5; }
+  .legacy-draft { order: 6; }
+  .editor-foot { order: 7; }
   .title-field {
     gap: 8px;
   }
@@ -623,30 +988,64 @@ function relTime(iso: string): string {
     display: none;
   }
   .composer textarea {
-    min-height: 180px;
-    height: 30dvh;
-    max-height: 360px;
+    min-height: 240px;
+    height: 42dvh;
+    max-height: none;
+    box-sizing: border-box;
+    scroll-margin-block: 16px;
     font-size: 16px;
     line-height: 1.75;
   }
   .type-row {
-    gap: 6px;
-    margin-top: 12px;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 2px;
+    margin-top: 10px;
+    padding: 3px;
+    border-radius: 12px;
+    background: var(--surface-2);
   }
   .type-chip {
+    justify-content: center;
+    gap: 4px;
+    min-width: 0;
     min-height: 44px;
+    padding: 4px 2px;
+    border-color: transparent;
+    border-radius: 9px;
+    background: transparent;
+    font-size: 12px;
   }
+  .type-chip.active { background: var(--surface); border-color: var(--line); }
   .editor-foot {
     margin-top: 12px;
     padding-top: 12px;
     justify-content: flex-end;
   }
   .foot-right {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
     width: 100%;
-    justify-content: space-between;
   }
   .foot-right .btn {
+    justify-content: center;
+    min-width: 0;
     min-height: 44px;
+    padding: 8px;
+    white-space: normal;
+  }
+  .foot-right .primary { grid-column: 2; grid-row: 1; }
+  .draft-btn { grid-column: 1; grid-row: 1; }
+  .file-btn { grid-column: 1; grid-row: 2; font-size: 12px; }
+  .draft-discard { grid-column: 2; grid-row: 2; font-size: 12px; }
+  .editor-foot {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    padding-bottom: 6px;
+    background: var(--surface);
+    border-radius: 0 0 10px 10px;
   }
   .file-note {
     font-size: 11px;

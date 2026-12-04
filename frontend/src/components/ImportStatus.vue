@@ -25,20 +25,15 @@ const open = computed({
   },
 })
 
-const filter = ref<'active' | 'all' | 'failed'>('active')
-const page = ref(1)
-const pageSize = ref(10)
+const filter = computed({ get: () => store.importFilter, set: v => { store.importFilter = v } })
+const page = computed({ get: () => store.importPage, set: v => { store.importPage = v } })
+const pageSize = computed({ get: () => store.importPageSize, set: v => { store.importPageSize = v } })
 const error = ref('')
 
 const summary = computed(() => store.importSummary)
 const activeCount = computed(() => summary.value?.active ?? 0)
 
-const list = computed<ImportTask[]>(() => {
-  const all = store.importTasks
-  if (filter.value === 'active') return all.filter((i) => i.status === 'running' || i.status === 'queued')
-  if (filter.value === 'failed') return all.filter((i) => i.status === 'failed')
-  return all
-})
+const list = computed(() => store.importTasks)
 
 const counts = computed(() => ({
   active: summary.value?.active ?? 0,
@@ -49,20 +44,8 @@ const counts = computed(() => ({
   total: summary.value?.total ?? 0,
 }))
 
-const pagedList = computed(() =>
-  list.value.slice((page.value - 1) * pageSize.value, page.value * pageSize.value),
-)
-
-watch(filter, () => {
-  page.value = 1
-})
-watch(
-  () => list.value.length,
-  (total) => {
-    const max = Math.max(1, Math.ceil(total / Math.max(1, pageSize.value)))
-    if (page.value > max) page.value = max
-  },
-)
+watch(filter, () => { page.value = 1 })
+watch([filter, page, pageSize], () => { void refresh() })
 
 function onPage(next: number): void {
   page.value = next
@@ -73,27 +56,33 @@ function onPageSize(size: number): void {
   page.value = 1
 }
 
-async function refresh() {
+let refreshSeq = 0
+let mounted = true
+async function refresh(silent = false) {
+  const seq = ++refreshSeq
   try {
-    await store.fetchImports()
-    error.value = ''
+    const result = await store.fetchImports(silent)
+    if (result && mounted && seq === refreshSeq) error.value = ''
   } catch (e) {
-    error.value = (e as Error).message || '读取失败'
+    if (!silent && mounted && seq === refreshSeq) error.value = (e as Error).message || '读取失败'
   }
 }
 
 let timer: number | undefined
+async function poll() {
+  if (!mounted) return
+  if (!document.hidden && (open.value || activeCount.value > 0)) await refresh(true)
+  if (mounted) timer = window.setTimeout(() => void poll(), 2500)
+}
 onMounted(() => {
   void refresh()
-  timer = window.setInterval(() => {
-    // 面板关着且没有进行中的任务时降频，别让后台空转
-    if (!open.value && activeCount.value === 0) return
-    void refresh()
-  }, 2500)
+  timer = window.setTimeout(() => void poll(), 2500)
   window.addEventListener('keydown', onKeydown)
 })
 onUnmounted(() => {
-  window.clearInterval(timer)
+  mounted = false
+  refreshSeq++
+  window.clearTimeout(timer)
   window.removeEventListener('keydown', onKeydown)
 })
 
@@ -298,14 +287,14 @@ function metricText(t: ImportTask) {
               >
                 全部 {{ counts.total }}
               </button>
-              <button class="refresh" :disabled="store.importsLoading" title="立即刷新" @click="refresh">
+              <button class="refresh" :disabled="store.importsLoading" title="立即刷新" @click="refresh()">
                 <AppIcon name="refresh" :size="14" />
               </button>
             </div>
 
             <!-- 列表 -->
             <div v-if="list.length" class="rows">
-              <article v-for="t in pagedList" :key="t.id" class="row" :class="badgeClass(t)">
+              <article v-for="t in list" :key="t.id" class="row" :class="badgeClass(t)">
                 <div class="row-head">
                   <span class="ext">{{ extLabel(t) }}</span>
                   <span class="name" :title="t.fileName || t.title || ''">{{ t.title || t.fileName || '未命名' }}</span>
@@ -340,7 +329,7 @@ function metricText(t: ImportTask) {
             <Pager
               v-if="list.length"
               class="import-pager"
-              :total="list.length"
+              :total="store.importTotal"
               :page="page"
               :page-size="pageSize"
               :page-sizes="[10, 20, 50]"

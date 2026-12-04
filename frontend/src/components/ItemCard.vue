@@ -3,7 +3,8 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { Item } from '@/types'
 import AppIcon from '@/components/AppIcon.vue'
-import { useItemsStore } from '@/stores/items'
+import { useItemsStore, captureItemsSession, isItemsSessionCurrent, type VersionedItem } from '@/stores/items'
+import { ApiError } from '@/api/client'
 
 const props = withDefaults(
   defineProps<{
@@ -24,6 +25,7 @@ const emit = defineEmits<{
   (e: 'delete', id: string): void
   (e: 'reanalyze', id: string): void
   (e: 'open', id: string): void
+  (e: 'saved', item: Item): void
 }>()
 const store = useItemsStore()
 
@@ -36,11 +38,15 @@ watch(
 // ---------- 编辑 ----------
 const editing = ref(false)
 const saving = ref(false)
+const confirmingCancel = ref(false)
 const editTitleEl = ref<HTMLInputElement | null>(null)
 const draftTitle = ref('')
 const draftBody = ref('')
 const draftKind = ref('note')
 const draftTags = ref('')
+const editBase = ref<VersionedItem>(props.item)
+const conflictItem = ref<VersionedItem | null>(null)
+let editSession = captureItemsSession()
 
 const kindOptions = [
   { value: 'note', label: '备忘录' },
@@ -53,17 +59,17 @@ const draftTagList = computed(() =>
   [...new Set(draftTags.value.split(/[,，]/).map((t) => t.trim()).filter(Boolean))],
 )
 const normalizedDraftBody = computed(() => draftBody.value.trim())
-const bodyChanged = computed(() => normalizedDraftBody.value !== props.item.bodyMd.trim())
+const bodyChanged = computed(() => normalizedDraftBody.value !== editBase.value.bodyMd.trim())
 const draftTagKey = computed(() => [...draftTagList.value].sort().join('\u0000'))
-const savedTagKey = computed(() => [...props.item.tags].sort().join('\u0000'))
+const savedTagKey = computed(() => [...editBase.value.tags].sort().join('\u0000'))
 const dirty = computed(
   () =>
-    draftTitle.value.trim() !== (props.item.title ?? '').trim() ||
-    normalizedDraftBody.value !== props.item.bodyMd.trim() ||
-    draftKind.value !== props.item.kind ||
+    draftTitle.value.trim() !== (editBase.value.title ?? '').trim() ||
+    normalizedDraftBody.value !== editBase.value.bodyMd.trim() ||
+    draftKind.value !== editBase.value.kind ||
     draftTagKey.value !== savedTagKey.value,
 )
-const canSave = computed(() => !saving.value && !!normalizedDraftBody.value && dirty.value)
+const canSave = computed(() => !saving.value && !conflictItem.value && !!normalizedDraftBody.value && dirty.value)
 
 function syncDraft(): void {
   draftTitle.value = props.item.title ?? ''
@@ -73,6 +79,9 @@ function syncDraft(): void {
 }
 
 async function startEdit(): Promise<void> {
+  editSession = captureItemsSession()
+  editBase.value = { ...props.item, tags: [...props.item.tags] }
+  conflictItem.value = null
   syncDraft()
   open.value = true
   editing.value = true
@@ -93,10 +102,12 @@ function toggleOpen(): void {
 }
 
 // 父级抽屉在关闭前可用它判断是否有未保存草稿
-defineExpose({ isDirty: () => editing.value && dirty.value })
+defineExpose({ isDirty: () => editing.value && dirty.value, isSaving: () => saving.value, isConfirming: () => confirmingCancel.value })
 
 async function cancelEdit(): Promise<void> {
+  if (saving.value || confirmingCancel.value) return
   if (dirty.value) {
+    confirmingCancel.value = true
     try {
       await ElMessageBox.confirm('放弃本次修改？未保存的内容不会保留。', '放弃编辑', {
         confirmButtonText: '放弃修改',
@@ -104,13 +115,36 @@ async function cancelEdit(): Promise<void> {
       })
     } catch {
       return
+    } finally {
+      confirmingCancel.value = false
     }
   }
   editing.value = false
   syncDraft()
 }
 
+function onEditKeydown(event: KeyboardEvent) {
+  if (event.isComposing || event.keyCode === 229) return
+  if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+    event.preventDefault()
+    void saveEdit()
+  } else if (event.key === 'Escape') {
+    event.preventDefault()
+    event.stopPropagation()
+    void cancelEdit()
+  }
+}
+
 async function saveEdit(): Promise<void> {
+  if (saving.value || conflictItem.value) return
+  if (!isItemsSessionCurrent(editSession)) {
+    ElMessage.warning('账号或服务器已变化，本地稿仍保留，请复制备份后重新打开记录')
+    return
+  }
+  if (!editBase.value.contentVersion) {
+    ElMessage.error('记录缺少内容版本，请退出编辑并重新打开；当前输入请先复制备份')
+    return
+  }
   if (!normalizedDraftBody.value) {
     ElMessage.warning('正文不能为空')
     return
@@ -124,19 +158,25 @@ async function saveEdit(): Promise<void> {
   const patch: Partial<Pick<Item, 'title' | 'bodyMd' | 'kind' | 'tags'>> = {}
   const nextTitle = draftTitle.value.trim()
   // 正文改动会触发重新整理；顺手带上当前标题，避免用户只改正文时标题被模型悄悄改掉
-  if (nextTitle !== (props.item.title ?? '').trim() || (bodyWillChange && nextTitle)) {
+  if (nextTitle !== (editBase.value.title ?? '').trim() || (bodyWillChange && nextTitle)) {
     patch.title = nextTitle
   }
   if (bodyWillChange) patch.bodyMd = normalizedDraftBody.value
-  if (draftKind.value !== props.item.kind) patch.kind = draftKind.value
+  if (draftKind.value !== editBase.value.kind) patch.kind = draftKind.value
   if (draftTagKey.value !== savedTagKey.value) {
     patch.tags = draftTagList.value
   }
   try {
-    await store.patch(props.item.id, patch)
+    const updated = await store.patch(props.item.id, { ...patch, contentVersion: editBase.value.contentVersion })
+    emit('saved', updated)
     editing.value = false
     ElMessage.success(bodyWillChange ? '已保存，正在重新整理' : '已保存')
   } catch (e) {
+    if (e instanceof ApiError && e.status === 409 && e.code === 'content_conflict') {
+      try { conflictItem.value = await store.get(props.item.id) } catch { /* 本地稿不变，仍可再次获取最新版本 */ }
+      ElMessage.warning('内容版本冲突，本地修改仍保留。请对比最新版本后明确选择，不要直接重复保存')
+      return
+    }
     const msg = e instanceof Error ? e.message : '保存失败，请稍后重试'
     ElMessage.error(msg)
   } finally {
@@ -236,7 +276,8 @@ const exactTime = computed(() =>
       v-if="mode !== 'detail'"
       class="note-face"
       type="button"
-      :aria-expanded="open"
+      :aria-expanded="drawer ? active : open"
+      :aria-haspopup="drawer ? 'dialog' : undefined"
       @click="toggleOpen"
     >
       <template v-if="view === 'sticky'">
@@ -282,7 +323,8 @@ const exactTime = computed(() =>
     <div
       v-if="(open || mode === 'detail') && editing"
       class="detail edit-detail"
-      @keydown.esc.stop.prevent="cancelEdit"
+      :aria-busy="saving"
+      @keydown="onEditKeydown"
     >
       <div class="edit-form">
         <label class="edit-field">
@@ -293,8 +335,7 @@ const exactTime = computed(() =>
             class="edit-input"
             maxlength="200"
             placeholder="留空则显示正文开头"
-            @keydown.ctrl.enter.prevent="saveEdit"
-            @keydown.meta.enter.prevent="saveEdit"
+            :disabled="saving"
           />
         </label>
         <label class="edit-field">
@@ -305,14 +346,13 @@ const exactTime = computed(() =>
             rows="8"
             maxlength="50000"
             placeholder="写下想法、摘录或链接…"
-            @keydown.ctrl.enter.prevent="saveEdit"
-            @keydown.meta.enter.prevent="saveEdit"
+            :disabled="saving"
           />
         </label>
         <div class="edit-row">
           <label class="edit-field edit-kind">
             <span>类型</span>
-            <select v-model="draftKind" class="edit-input">
+            <select v-model="draftKind" class="edit-input" :disabled="saving">
               <option v-for="k in kindOptions" :key="k.value" :value="k.value">{{ k.label }}</option>
             </select>
           </label>
@@ -320,6 +360,7 @@ const exactTime = computed(() =>
             <span>标签</span>
             <input
               v-model="draftTags"
+              :disabled="saving"
               class="edit-input"
               placeholder="用逗号分隔，例如：密码, 配置"
             />
@@ -327,6 +368,12 @@ const exactTime = computed(() =>
         </div>
         <div v-if="bodyChanged" class="edit-hint">
           正文修改后会重新整理，原有分析、向量和关联会刷新。
+        </div>
+        <div v-if="conflictItem" class="edit-hint" role="alert">
+          <p>其他位置已修改此记录。上方保留本地稿，下方为最新版本：</p>
+          <pre style="white-space: pre-wrap; overflow-wrap: anywhere">{{ conflictItem.title }}\n{{ conflictItem.bodyMd }}\n{{ conflictItem.kind }} · {{ conflictItem.tags.join(', ') }}</pre>
+          <button class="btn sm" @click="editBase = conflictItem; conflictItem = null">保留本地稿，以最新版本为基线继续编辑</button>
+          <button class="btn sm" @click="cancelEdit">取消并返回记录</button>
         </div>
         <div class="edit-actions">
           <button class="btn primary sm" :disabled="!canSave" @click="saveEdit">
@@ -811,4 +858,32 @@ const exactTime = computed(() =>
     padding-inline: 2px;
   }
 }
+.body, .links, .tag { overflow-wrap: anywhere; }
+.note-face:focus-visible { outline: 2px solid var(--note-accent); outline-offset: -3px; }
+@media (max-width: 860px) {
+  .note-item:not(.open) .note-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+  .note-item:not(.open) .note-excerpt { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; font-size: 14px; line-height: 1.65; }
+  .note-item.list .note-face { display: grid; grid-template-columns: 32px minmax(0, 1fr); gap: 6px 10px; padding-block: 16px; align-items: start; }
+  .note-item.list .kind-icon { width: 32px; height: 32px; }
+  .list-title-row { align-items: start; flex-wrap: wrap; gap: 4px 8px; }
+  .note-item.list .note-title { font-size: 15px; white-space: normal; }
+  .list-main { gap: 6px; }
+  .list-side { grid-column: 2; justify-content: space-between; font-size: 12px; }
+  .list-side time { display: inline; }
+  .note-item.list .note-excerpt.single { -webkit-line-clamp: 2; }
+  .note-item.sticky:hover, .note-item.sticky.open { transform: none; }
+  .note-tags .tag { max-width: 100%; white-space: normal; }
+  .body, .note-item.detail-mode .body { font-size: 16px; line-height: 1.85; }
+  .edit-input, .edit-textarea { font-size: 16px; }
+  .edit-input { min-height: 48px; }
+  .edit-textarea { min-height: 240px; }
+  .actions .btn, .edit-actions .btn { min-height: 44px; padding-inline: 16px; font-size: 14px; }
+  .edit-actions { position: sticky; bottom: -16px; z-index: 1; padding: 12px 0; background: var(--surface); border-top: 1px solid var(--line); }
+  .edit-actions .btn { flex: 1; }
+  .edit-kbd { display: none; }
+  .links ul { font-size: 15px; }
+  .links li { margin-block: 8px; }
+  .links a { display: inline-block; padding-block: 10px; }
+}
+@media (prefers-reduced-motion: reduce) { .note-item { transition: none; } }
 </style>

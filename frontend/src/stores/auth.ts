@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { http, setToken, getToken } from '@/api/client'
+import { http, resetSession, setToken, getToken } from '@/api/client'
 import type { User } from '@/types'
 
 interface AuthState {
@@ -25,6 +25,8 @@ export const useAuthStore = defineStore('auth', {
       this.loading = true
       try {
         const res = await http.post<TokenResponse>('/auth/login', { email, password })
+        // 换人登录必须先作废旧会话，再进行中的旧请求才不会写进新账号
+        resetSession()
         setToken(res.accessToken)
         this.user = res.user
       } finally {
@@ -40,6 +42,7 @@ export const useAuthStore = defineStore('auth', {
           password,
           displayName,
         })
+        resetSession()
         setToken(res.accessToken)
         this.user = res.user
       } finally {
@@ -65,6 +68,8 @@ export const useAuthStore = defineStore('auth', {
     },
 
     logout() {
+      // 先递增代次：在途请求回来后一律判定为过期，不再写入任何 store
+      resetSession()
       setToken(null)
       this.user = null
     },
