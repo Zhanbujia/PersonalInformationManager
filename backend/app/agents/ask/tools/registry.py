@@ -21,6 +21,8 @@ from typing import Any
 from langchain_core.tools import BaseTool, tool
 
 from app.agents.ask.context import AskContext
+from app.agents.ask.tools.scope import expand_scope, scope_clause
+from app.errors import InvalidInput
 from app.infra import retrieval
 from app.infra.db import Database
 from app.repo import records as records_repo
@@ -80,12 +82,24 @@ def build_tools(ctx: AskContext, db: Database) -> list[BaseTool]:
             k: 返回条数，默认 8，最多 15。
             kind: 只看某类记录，可选 note/idea/link/file/todo，不填为全部。
             collection_ids: 只在指定分类（及其子孙）下检索，不填则遵循当前问答的
-                "知识范围"（由用户在界面选择）；两者都没有就是全库检索。
+                "知识范围"（由用户在界面选择）；显式分类只能进一步缩小界面范围。
+                两者都没有就是全库检索，包含文字记录和文件。
         """
         ctx.tool_calls += 1
         k = max(1, min(int(k or 8), 15))
-        # 显式传了分类就按其范围；否则用用户在提问时选定的"知识范围"
-        effective_scope = collection_ids or ctx.scope_collection_ids
+        effective_scope = ctx.scope_collection_ids
+        if collection_ids:
+            try:
+                async with db.tx(ctx.user_id) as conn:
+                    explicit = await expand_scope(conn, collection_ids)
+            except InvalidInput as exc:
+                return json.dumps({"error": str(exc)}, ensure_ascii=False)
+            effective_scope = explicit if effective_scope is None else [
+                cid for cid in explicit if cid in effective_scope
+            ]
+        # 底层混合检索把 [] 当作全库，必须在这里短路。
+        if effective_scope == []:
+            return json.dumps({"hits": [], "count": 0, "tookMs": 0})
         cache_key = f"search:{query}:{k}:{kind}:{effective_scope}"
         if cache_key in ctx.search_cache:
             return json.dumps(ctx.search_cache[cache_key], ensure_ascii=False)
@@ -131,6 +145,15 @@ def build_tools(ctx: AskContext, db: Database) -> list[BaseTool]:
             return json.dumps({"error": "item_id 格式不对，请用检索结果里给出的 id"}, ensure_ascii=False)
 
         async with db.tx(ctx.user_id) as conn:
+            if ctx.scope_collection_ids is not None:
+                params = {"id": str(uid)}
+                clause = scope_clause(ctx.scope_collection_ids, params)
+                cur = await conn.execute(
+                    f"select id from items where id = %(id)s and deleted_at is null {clause}",
+                    params,
+                )
+                if not await cur.fetchone():
+                    return json.dumps({"error": "记录不存在或不在当前知识范围内"}, ensure_ascii=False)
             item = await records_repo.get_item(conn, uid)
         if not item:
             return json.dumps({"error": "没有找到这条记录（可能已删除）"}, ensure_ascii=False)
@@ -168,6 +191,7 @@ def build_tools(ctx: AskContext, db: Database) -> list[BaseTool]:
             return json.dumps({"error": "日期格式应为 YYYY-MM-DD"}, ensure_ascii=False)
 
         params: dict[str, Any] = {"start": start, "end": end, "limit": 50}
+        range_clause = scope_clause(ctx.scope_collection_ids, params)
         kind_clause = ""
         if kind:
             kind_clause = "and kind = %(kind)s"
@@ -182,6 +206,7 @@ def build_tools(ctx: AskContext, db: Database) -> list[BaseTool]:
                   and captured_at >= %(start)s::date
                   and captured_at < (%(end)s::date + 1)
                   {kind_clause}
+                  {range_clause}
                 order by captured_at desc
                 limit %(limit)s
                 """,
@@ -219,7 +244,22 @@ def build_tools(ctx: AskContext, db: Database) -> list[BaseTool]:
                 return json.dumps({"error": "due_before 格式应为 YYYY-MM-DD"}, ensure_ascii=False)
 
         async with db.tx(ctx.user_id) as conn:
-            rows = await todos_repo.list_todos(conn, status=status, due_before=due, limit=100)
+            if ctx.scope_collection_ids is None:
+                rows = await todos_repo.list_todos(conn, status=status, due_before=due, limit=100)
+            else:
+                params = {"status": status, "due": due}
+                clause = scope_clause(ctx.scope_collection_ids, params, "i")
+                cur = await conn.execute(
+                    f"""select t.text, t.status, t.due_date, t.priority
+                    from todos t join items i on i.id = t.source_item_id
+                    where i.deleted_at is null {clause}
+                      and (%(status)s::text is null or t.status = %(status)s)
+                      and (%(due)s::date is null or t.due_date <= %(due)s)
+                    order by t.priority asc, t.due_date asc nulls last, t.created_at desc
+                    limit 100""",
+                    params,
+                )
+                rows = await cur.fetchall()
 
         return json.dumps(
             {
@@ -297,7 +337,7 @@ def build_tools(ctx: AskContext, db: Database) -> list[BaseTool]:
                 "(i.title ilike %(like)s or i.file_name ilike %(like)s or i.body_md ilike %(like)s)"
             )
             params["like"] = f"%{query.strip()}%"
-        if ctx.scope_collection_ids:
+        if ctx.scope_collection_ids is not None:
             where.append("i.collection_id = any(%(cids)s::uuid[])")
             params["cids"] = [str(c) for c in ctx.scope_collection_ids]
         async with db.tx(ctx.user_id) as conn:
@@ -363,6 +403,18 @@ def build_tools(ctx: AskContext, db: Database) -> list[BaseTool]:
                 ids.append(uuid.UUID(str(raw)))
             except ValueError:
                 return json.dumps({"error": f"item_id {raw} 格式不对，请用检索结果里给出的 id"}, ensure_ascii=False)
+
+        if ctx.scope_collection_ids is not None:
+            params = {"ids": [str(i) for i in ids]}
+            clause = scope_clause(ctx.scope_collection_ids, params)
+            async with db.tx(ctx.user_id) as conn:
+                cur = await conn.execute(
+                    f"select id from items where id = any(%(ids)s::uuid[]) and deleted_at is null {clause}",
+                    params,
+                )
+                allowed = {r["id"] for r in await cur.fetchall()}
+            if not set(ids).issubset(allowed):
+                return json.dumps({"error": "源记录不在当前知识范围内"}, ensure_ascii=False)
 
         writer = _stream_writer()
         if writer:

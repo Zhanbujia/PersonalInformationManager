@@ -99,7 +99,7 @@ class Worker:
             if kind == "ingest":
                 result = await self._handle_ingest(payload)
             elif kind == "digest":
-                result = await self._handle_digest(payload)
+                result = await self._handle_digest({**payload, "sourceJobId": job_id})
             else:
                 logger.warning("未知任务类型 %s，直接标记完成", kind)
 
@@ -133,6 +133,7 @@ class Worker:
             kind=payload["kind"],
             period_start=date.fromisoformat(payload["periodStart"]),
             period_end=date.fromisoformat(payload["periodEnd"]),
+            source_job_id=payload["sourceJobId"],
         )
         return {"digestId": str(digest_id), "userId": str(user_id)}
 

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import AppIcon from '@/components/AppIcon.vue'
 import PdfViewer from '@/components/PdfViewer.vue'
@@ -14,11 +14,58 @@ import { fetchBlobUrl, http } from '@/api/client'
 import { pushBackLayer } from '@/native/back'
 import { isNativeApp } from '@/api/endpoint'
 import { useLibraryStore } from '@/stores/library'
+import type { UploadBatch } from '@/stores/library'
 import type { Collection, CollectionSummary, LibraryFile, LibraryPage } from '@/types'
 
 const store = useLibraryStore()
 const route = useRoute()
 const router = useRouter()
+const mobileQuery = window.matchMedia('(max-width: 860px)')
+const isMobile = ref(mobileQuery.matches)
+const moreOpen = ref(false)
+const editDirty = computed(() => editingParsed.value && editText.value !== previewText.value)
+let discardPrompt: Promise<boolean> | undefined
+
+async function allowLeaveEdit(): Promise<boolean> {
+  if (previewSaving.value) {
+    ElMessage.info('正文正在保存，请稍后再操作')
+    return false
+  }
+  if (!editDirty.value) return true
+  if (!discardPrompt) {
+    discardPrompt = ElMessageBox.confirm('解析正文尚未保存，确定放弃修改？', '未保存的修改', {
+      confirmButtonText: '放弃修改',
+      cancelButtonText: '继续编辑',
+      closeOnClickModal: false,
+      closeOnPressEscape: false,
+    }).then(() => true, () => false).finally(() => { discardPrompt = undefined })
+  }
+  return discardPrompt
+}
+
+onBeforeRouteLeave(() => allowLeaveEdit())
+
+function onBeforeUnload(event: BeforeUnloadEvent): void {
+  if (!editDirty.value && !previewSaving.value) return
+  event.preventDefault()
+  event.returnValue = ''
+}
+
+function onViewportChange(event: MediaQueryListEvent): void {
+  isMobile.value = event.matches
+  if (event.matches) {
+    previewPinned.value = false
+    addTabOpen.value = false
+  } else {
+    railOpen.value = false
+    moreOpen.value = false
+  }
+}
+
+function resetSearch(): void {
+  store.q = ''
+  store.ext = ''
+}
 
 const selected = ref<LibraryFile | null>(null)
 const previewText = ref('')
@@ -39,20 +86,24 @@ const addResults = ref<LibraryFile[]>([])
 const addLoading = ref(false)
 const addInputRef = ref<HTMLInputElement | null>(null)
 let addSearchTimer: number | undefined
+let addSearchSeq = 0
 
 async function loadAddResults(): Promise<void> {
+  const seq = ++addSearchSeq
+  const query = addQuery.value
   addLoading.value = true
   try {
     const p = new URLSearchParams()
     p.set('limit', '30')
     if (addQuery.value.trim()) p.set('q', addQuery.value.trim())
     const page = await http.get<LibraryPage>(`/library/files?${p.toString()}`)
+    if (seq !== addSearchSeq || query !== addQuery.value || !addTabOpen.value) return
     const openIds = new Set(previewTabs.value.map((tab) => tab.id))
     addResults.value = page.items.filter((f) => !openIds.has(f.id))
   } catch {
-    addResults.value = []
+    if (seq === addSearchSeq && query === addQuery.value) addResults.value = []
   } finally {
-    addLoading.value = false
+    if (seq === addSearchSeq) addLoading.value = false
   }
 }
 
@@ -65,6 +116,7 @@ function toggleAddTab(): void {
 }
 
 function scheduleAddSearch(): void {
+  ++addSearchSeq
   window.clearTimeout(addSearchTimer)
   addSearchTimer = window.setTimeout(() => void loadAddResults(), 180)
 }
@@ -116,6 +168,10 @@ const mindViewerRef = ref<ViewerView | null>(null)
 
 /** 文件类预览用查看器自带的全屏（带缩放/页码），文本类仍走通用阅读遮罩 */
 function onFullscreenClick(): void {
+  if (editingParsed.value || previewSaving.value) {
+    ElMessage.info('请先保存或取消编辑，再进入全屏阅读')
+    return
+  }
   // 从预览头部点最大化时，退出后仍回到预览；从卡片全屏按钮进入时由调用方置 true
   closePreviewOnFullscreenExit.value = false
   if (previewMode.value === 'parsed') {
@@ -145,6 +201,13 @@ function onFullscreenClick(): void {
 }
 
 function enterReader(): void {
+  const id = selected.value?.id
+  if (id) {
+    const mem = memoryFor(id)
+    mem.readerBody[previewMode.value] = previewBodyRef.value?.scrollTop ?? mem.body[previewMode.value]
+    mem.readerIframe = mem.iframe
+  }
+  moreOpen.value = false
   fullscreen.value = true
   if (selected.value) void restoreScrollFor(selected.value.id, openSeq)
 }
@@ -290,6 +353,7 @@ function injectPreviewAnchorFix(source: string): string {
 
 async function loadOriginal(f: LibraryFile) {
   revokeOriginal()
+  originalLoading.value = false
   // 自取流的类型（PDF/Office/图片/表格/导图）不在这里重复拉，避免一次几百兆的请求
   if (originalKind.value === 'none' || SELF_LOADING.includes(originalKind.value)) return
   originalLoading.value = true
@@ -443,46 +507,67 @@ let timer: number | undefined
 let disposeBackLayer: (() => void) | undefined
 
 onMounted(() => {
-  disposeBackLayer = pushBackLayer(() => {
-    if (fullscreen.value) {
-      fullscreen.value = false
-      return true
-    }
-    if (!selected.value) return false
-    closePreview()
-    return true
-  })
+  disposeBackLayer = pushBackLayer(closeTopLayer)
+  mobileQuery.addEventListener('change', onViewportChange)
+  window.addEventListener('beforeunload', onBeforeUnload)
   window.addEventListener('message', onPreviewMessage)
   store
     .refresh()
     .then(() => openFromQuery())
     .catch((e) => ElMessage.error((e as Error).message))
   timer = window.setInterval(() => {
-    if (store.files.some((f) => f.analysisStatus === 'pending' || f.analysisStatus === 'running')) {
-      store.fetchFiles(true).catch(() => void 0)
+    if (!document.hidden && !store.loading && store.files.some((f) => f.analysisStatus === 'pending' || f.analysisStatus === 'running')) {
+      store.fetchFiles(true, true).catch(() => void 0)
     }
   }, 4000)
   window.addEventListener('keydown', onKeydown)
 })
 onUnmounted(() => {
+  ++addSearchSeq
   disposeBackLayer?.()
+  mobileQuery.removeEventListener('change', onViewportChange)
+  window.removeEventListener('beforeunload', onBeforeUnload)
+  window.clearTimeout(debounce)
+  window.clearTimeout(addSearchTimer)
   window.clearInterval(timer)
   window.removeEventListener('keydown', onKeydown)
   window.removeEventListener('message', onPreviewMessage)
   revokeOriginal()
 })
 
+function closeTopLayer(): boolean {
+  if (discardPrompt || document.querySelector('.el-message-box__wrapper:not([style*="display: none"])')) return true
+  if (moreOpen.value) { moreOpen.value = false; return true }
+  if (summaryOpen.value) { summaryOpen.value = false; return true }
+  if (railOpen.value) { railOpen.value = false; return true }
+  if (addTabOpen.value) { addTabOpen.value = false; return true }
+  if (fullscreen.value) { void exitReader(); return true }
+  if (selected.value) { void closePreview(); return true }
+  return false
+}
+
+async function exitReader(): Promise<void> {
+  if (!(await allowLeaveEdit())) return
+  fullscreen.value = false
+}
+
 function onKeydown(e: KeyboardEvent) {
-  if (e.key !== 'Escape') return
-  if (addTabOpen.value) {
-    addTabOpen.value = false
-    return
-  }
-  if (fullscreen.value) fullscreen.value = false
+  if (e.key !== 'Escape' || e.defaultPrevented) return
+  if (closeTopLayer()) e.preventDefault()
 }
 
 watch(fullscreen, (open) => {
-  if (!open) addTabOpen.value = false
+  if (!open) {
+    addTabOpen.value = false
+    moreOpen.value = false
+    const id = selected.value?.id
+    if (id) {
+      const mem = memoryFor(id)
+      mem.body[previewMode.value] = mem.readerBody[previewMode.value]
+      mem.iframe = mem.readerIframe
+      void restoreScrollFor(id, openSeq)
+    }
+  }
   if (open || !closePreviewOnFullscreenExit.value) return
   closePreviewOnFullscreenExit.value = false
   closePreview()
@@ -493,6 +578,7 @@ watch(
   () => store.q,
   () => {
     window.clearTimeout(debounce)
+    store.invalidateFiles()
     store.filePage = 1
     debounce = window.setTimeout(() => store.fetchFiles(true).catch(() => void 0), 320)
   },
@@ -537,16 +623,27 @@ function onDrop(e: DragEvent) {
   if (files.length) doUpload(files)
 }
 
+function reportUpload(batch: UploadBatch) {
+  if (!store.uploadBatch) return
+  const message = `上传完成：成功 ${batch.ok}，重复 ${batch.dup}，失败 ${batch.failed}，未尝试 ${batch.notAttempted}`
+  if (batch.failed || batch.notAttempted) ElMessage.warning(message)
+  else ElMessage.success(message)
+  if (batch.refreshError) ElMessage.warning(batch.refreshError)
+  if (batch.ok) store.importPanelOpen = true
+}
+
 async function doUpload(files: File[]) {
   try {
-    const { ok, dup } = await store.uploadFiles(files, store.collectionFilter)
-    if (ok) {
-      ElMessage.success(`已上传 ${ok} 个文件，正在后台解析`)
-      // 上传完直接把导入状态面板打开：用户要的就是"它现在到哪一步了"
-      store.importPanelOpen = true
-      void store.fetchImports().catch(() => void 0)
-    }
-    if (dup) ElMessage.warning(`${dup} 个文件之前传过，已跳过`)
+    reportUpload(await store.uploadFiles(files, store.collectionFilter))
+  } catch (e) {
+    ElMessage.error((e as Error).message)
+  }
+}
+
+async function retryFailedUploads() {
+  try {
+    const batch = await store.retryFailedUploads()
+    if (batch) reportUpload(batch)
   } catch (e) {
     ElMessage.error((e as Error).message)
   }
@@ -751,9 +848,11 @@ async function restoreScrollFor(id: string, seq: number): Promise<void> {
   }, 260)
 }
 
-function setPreviewMode(mode: PreviewMode): void {
-  const id = selected.value?.id
+async function setPreviewMode(mode: PreviewMode): Promise<void> {
   if (previewMode.value === mode) return
+  if (!(await allowLeaveEdit())) return
+  editingParsed.value = false
+  const id = selected.value?.id
   if (id) tabModes.set(id, mode)
   previewMode.value = mode
   if (id) void restoreScrollFor(id, openSeq)
@@ -764,7 +863,9 @@ function activateTab(f: LibraryFile): void {
   void openFile(f, { keepFullscreen: fullscreen.value })
 }
 
-function closeTab(id: string): void {
+async function closeTab(id: string): Promise<void> {
+  if (selected.value?.id === id && !(await allowLeaveEdit())) return
+  if (selected.value?.id === id) editingParsed.value = false
   const idx = previewTabs.value.findIndex((t) => t.id === id)
   if (idx < 0) return
   previewTabs.value.splice(idx, 1)
@@ -776,7 +877,11 @@ function closeTab(id: string): void {
   else closePreview()
 }
 
-function closePreview(): void {
+async function closePreview(): Promise<void> {
+  if (!(await allowLeaveEdit())) return
+  editingParsed.value = false
+  moreOpen.value = false
+  closePreviewOnFullscreenExit.value = false
   openSeq++
   preparingFullscreen.value = false
   fullscreen.value = false
@@ -791,11 +896,16 @@ function closePreview(): void {
 }
 
 async function openFile(f: LibraryFile, opts: { keepFullscreen?: boolean } = {}) {
+  if (!(await allowLeaveEdit())) return false
+  moreOpen.value = false
   const seq = ++openSeq
   const prev = selected.value
   if (prev && prev.id !== f.id) tabModes.set(prev.id, previewMode.value)
   const existing = previewTabs.value.findIndex((t) => t.id === f.id)
-  if (existing < 0) previewTabs.value.push(f)
+  if (isMobile.value) {
+    previewTabs.value = [f]
+    previewPinned.value = false
+  } else if (existing < 0) previewTabs.value.push(f)
   else previewTabs.value[existing] = f
   suppressScrollSave = true
   selected.value = f
@@ -836,10 +946,25 @@ function viewerReadyForFullscreen(): boolean {
 
 /** 卡片全屏按钮：先确保选中并挂载查看器，再直接进入全屏。 */
 async function openFileFullscreen(f: LibraryFile) {
+  if (!(await allowLeaveEdit())) return
+  editingParsed.value = false
+  const ext = (f.fileExt || '').toLowerCase()
+  if (['.pdf', '.ppt', '.pptx', '.doc', '.docx'].includes(ext)) {
+    const hadPreview = !!selected.value
+    // 直接挂载阅读器，避免先在隐藏预览中创建一次 PDF 引擎。
+    closePreviewOnFullscreenExit.value = false
+    fullscreen.value = true
+    if (selected.value?.id !== f.id) await openFile(f, { keepFullscreen: true })
+    if (selected.value?.id !== f.id) return
+    enterReader()
+    closePreviewOnFullscreenExit.value = !hadPreview
+    return
+  }
   // 静默挂载：预览卡只负责把查看器组件挂上，避免用户看到“预览闪一下再全屏”
   preparingFullscreen.value = true
   const hadTabs = previewTabs.value.length > 0
-  if (selected.value?.id !== f.id) void openFile(f)
+  if (selected.value?.id !== f.id) await openFile(f)
+  if (selected.value?.id !== f.id) { preparingFullscreen.value = false; return }
   // 卡片点击可能还在走 openFile，查看器要等一两个渲染帧才挂上 ref。
   for (let attempt = 0; attempt < 8; attempt++) {
     await nextTick()
@@ -871,8 +996,17 @@ async function openFromQuery() {
   if (typeof id !== 'string' || !id) return
   let f = store.files.find((x) => x.id === id)
   if (!f) {
-    await store.fetchFiles(true).catch(() => void 0)
-    f = store.files.find((x) => x.id === id)
+    try {
+      const item = await store.getFile(encodeURIComponent(id))
+      if (item.kind !== 'file') {
+        await router.replace({ name: 'inbox', query: { focus: id } })
+        return
+      }
+      f = { ...item, excerpt: (item.bodyMd || item.rawInput || '').slice(0, 240) }
+    } catch {
+      ElMessage.error('无法打开文件，可能已删除、无访问权限或网络暂不可用')
+      return
+    }
   }
   // 打开后清掉参数：否则用户关掉详情再点同一张卡片，地址没变、不会再触发
   void router.replace({ path: '/library' })
@@ -892,12 +1026,17 @@ watch(
 )
 
 function startEditParsed() {
+  if (previewLoading.value || editingParsed.value || previewSaving.value) return
+  moreOpen.value = false
+  closePreviewOnFullscreenExit.value = false
+  fullscreen.value = false
+  previewMode.value = 'parsed'
   editText.value = previewText.value
   editingParsed.value = true
-  setPreviewMode('parsed')
 }
 
-function cancelEditParsed() {
+async function cancelEditParsed() {
+  if (!(await allowLeaveEdit())) return
   editingParsed.value = false
   editText.value = previewText.value
 }
@@ -963,6 +1102,7 @@ async function onMoveChange(e: Event) {
 }
 
 async function removeFile(f: LibraryFile) {
+  if (selected.value?.id === f.id && !(await allowLeaveEdit())) return
   try {
     await ElMessageBox.confirm(`删除「${f.title || f.fileName}」？`, '删除文件', {
       confirmButtonText: '删除',
@@ -973,6 +1113,7 @@ async function removeFile(f: LibraryFile) {
   }
   try {
     await store.removeFile(f.id)
+    if (selected.value?.id === f.id) editingParsed.value = false
     const tabIdx = previewTabs.value.findIndex((t) => t.id === f.id)
     if (tabIdx >= 0) previewTabs.value.splice(tabIdx, 1)
     if (selected.value?.id === f.id) {
@@ -1046,7 +1187,7 @@ function statusText(f: LibraryFile) {
 }
 
 function indent(depth: number) {
-  return { paddingLeft: `${10 + depth * 14}px` }
+  return { paddingLeft: `${isMobile.value ? 10 : 10 + depth * 14}px` }
 }
 </script>
 
@@ -1080,6 +1221,7 @@ function indent(depth: number) {
       <template v-for="row in renderList" :key="row.node.id">
         <div
           class="rail-item-wrap"
+          :style="{ '--tree-depth': row.depth }"
           :class="{
             on: store.collectionFilter === row.node.id,
             'menu-open': openMenuId === row.node.id,
@@ -1198,6 +1340,25 @@ function indent(depth: number) {
         <input ref="fileInput" type="file" multiple :accept="accept" hidden @change="onFileChange" />
       </div>
 
+      <section v-if="store.uploadBatch" class="card" aria-label="本批上传结果" aria-live="polite">
+        <p>本批上传：成功 {{ store.uploadBatch.ok }}，重复 {{ store.uploadBatch.dup }}，失败 {{ store.uploadBatch.failed }}，未尝试 {{ store.uploadBatch.notAttempted }}</p>
+        <p v-if="store.uploadBatch.refreshError" role="status">{{ store.uploadBatch.refreshError }}</p>
+        <button v-if="store.uploadBatch.failed" class="btn sm" :disabled="store.uploading" @click="retryFailedUploads">仅重试失败文件（{{ store.uploadBatch.failed }}）</button>
+        <details>
+          <summary>逐文件结果</summary>
+          <ul>
+            <li v-for="(result, index) in store.uploadBatch.results" :key="index">
+              {{ result.file.name }} · {{ { ok: '成功', dup: '重复', failed: '失败', 'not attempted': '未尝试' }[result.status] }} · {{ result.message }}
+            </li>
+          </ul>
+        </details>
+      </section>
+
+      <div v-if="store.q || store.ext" class="filter-context" role="status">
+        <span>{{ currentName }} · {{ store.fileTotal }} 个结果<span v-if="store.ext"> · {{ extOptions.find(o => o.value === store.ext)?.label || store.ext }}</span></span>
+        <button class="btn ghost sm" @click="resetSearch">清除筛选</button>
+      </div>
+
       <div
         class="dropzone"
         :class="{ over: dragOver }"
@@ -1212,8 +1373,9 @@ function indent(depth: number) {
       <div v-if="!store.loading && !store.files.length" class="empty card">
         <div class="empty-ico"><AppIcon name="folder" :size="20" /></div>
         <div class="empty-title">{{ store.q || store.ext ? '没有匹配的文件' : '这里还没有文件' }}</div>
-        <div class="empty-hint">上传后后台会自动解析成可检索的文本，问答时能引用。</div>
-        <button class="btn primary" @click="pickFiles">上传第一份文件</button>
+        <div class="empty-hint">{{ store.q || store.ext ? '试试缩短关键词、切换类型，或到全部文件中查找。' : '上传后自动解析，支持搜索正文和问答引用。' }}</div>
+        <button v-if="store.q || store.ext" class="btn primary" @click="resetSearch">清除搜索与类型筛选</button>
+        <button v-else class="btn primary" :disabled="store.uploading" @click="pickFiles">上传第一份文件</button>
       </div>
 
       <div v-else-if="store.view === 'grid'" class="grid">
@@ -1256,6 +1418,11 @@ function indent(depth: number) {
           class="file-row"
           :class="{ sel: selected?.id === f.id }"
           title="单击预览；右侧按钮全屏"
+          role="button"
+          tabindex="0"
+          :aria-label="`${f.title || f.fileName || '未命名'}，打开阅读`"
+          @keydown.enter.prevent="onFileClick(f)"
+          @keydown.space.prevent="onFileClick(f)"
           @click="onFileClick(f)"
         >
           <span class="file-badge small" :class="typeClass(f)">{{ extLabel(f) }}</span>
@@ -1271,6 +1438,7 @@ function indent(depth: number) {
             title="全屏阅读"
             aria-label="全屏阅读"
             @click.stop="openFileFullscreen(f)"
+            @keydown.stop
           >
             <AppIcon name="maximize" :size="12" />
           </button>
@@ -1297,17 +1465,17 @@ function indent(depth: number) {
 
     <!-- 右侧：预览 -->
     <div
-      v-if="selected && !preparingFullscreen && !previewPinned"
+      v-if="selected && !fullscreen && !preparingFullscreen && (!previewPinned || isMobile)"
       class="preview-mask"
       aria-hidden="true"
       @click="closePreview"
     />
     <aside
-      v-if="selected"
+      v-if="selected && !fullscreen"
       class="preview card"
       :class="{ preparing: preparingFullscreen, pinned: previewPinned }"
     >
-      <div class="preview-tabs">
+      <div v-if="!isMobile" class="preview-tabs">
         <div class="preview-tabs-scroll" role="tablist" aria-label="已打开的文件">
           <div
             v-for="tab in previewTabs"
@@ -1350,7 +1518,10 @@ function indent(depth: number) {
           <div class="name">{{ selected.title || selected.fileName }}</div>
           <div class="tiny muted">{{ selected.fileName }}</div>
         </div>
-        <button class="icon-btn sm" aria-label="全屏阅读" title="全屏阅读" @click="onFullscreenClick">
+        <button v-if="isMobile" class="icon-btn sm" aria-label="文件更多操作" :aria-expanded="moreOpen" @click="moreOpen = true">
+          <AppIcon name="more" :size="18" />
+        </button>
+        <button class="icon-btn sm" :disabled="editingParsed || previewSaving" aria-label="全屏阅读" title="全屏阅读" @click="onFullscreenClick">
           <AppIcon name="maximize" :size="14" />
         </button>
         <button class="icon-btn sm" aria-label="关闭预览" @click="closePreview">
@@ -1358,7 +1529,7 @@ function indent(depth: number) {
         </button>
       </div>
 
-      <div class="preview-meta tiny muted">
+      <div v-if="!isMobile" class="preview-meta tiny muted">
         {{ formatSize(selected.fileSize) }} · {{ formatDate(selected.capturedAt) }}
         <span v-if="statusText(selected)"> · {{ statusText(selected) }}</span>
         <span> · 分析版本 {{ selected.analysisVersion }}</span>
@@ -1369,6 +1540,7 @@ function indent(depth: number) {
           <button :class="{ on: previewMode === 'original' }" @click="setPreviewMode('original')">原文</button>
           <button :class="{ on: previewMode === 'parsed' }" @click="setPreviewMode('parsed')">解析</button>
         </div>
+        <template v-if="!isMobile">
         <button class="btn sm" @click="download(selected)">下载</button>
         <button class="btn sm" @click="renameFile(selected)">重命名</button>
         <button class="btn sm" @click="startEditParsed">编辑解析正文</button>
@@ -1382,6 +1554,8 @@ function indent(depth: number) {
           </option>
         </select>
         <button class="btn sm danger" @click="removeFile(selected)">删除</button>
+        </template>
+        <span v-if="isMobile && editingParsed" class="tiny muted">{{ editDirty ? '有未保存的修改' : '编辑解析正文' }}</span>
       </div>
 
       <div v-if="selected.parseError" class="parse-error">{{ selected.parseError }}</div>
@@ -1389,7 +1563,7 @@ function indent(depth: number) {
       <div
         ref="previewBodyRef"
         class="preview-body"
-        :class="{ plain: previewMode === 'original' && originalKind === 'iframe' }"
+        :class="{ plain: readerPlain }"
         @scroll.passive="onPreviewScroll"
       >
         <template v-if="previewMode === 'original'">
@@ -1414,6 +1588,7 @@ function indent(depth: number) {
           <PdfViewer
             v-else-if="originalKind === 'pdf'"
             ref="pdfViewerRef"
+            :in-reader="isMobile"
             :key="`pdf-${selected.id}`"
             :file-id="selected.id"
             :file-name="selected.fileName ?? undefined"
@@ -1425,6 +1600,7 @@ function indent(depth: number) {
           <PdfViewer
             v-else-if="originalKind === 'ppt'"
             ref="pdfViewerRef"
+            :in-reader="isMobile"
             :key="`ppt-${selected.id}`"
             :file-id="selected.id"
             :file-name="selected.fileName ?? undefined"
@@ -1437,6 +1613,7 @@ function indent(depth: number) {
           <PdfViewer
             v-else-if="originalKind === 'docx'"
             ref="pdfViewerRef"
+            :in-reader="isMobile"
             :key="`docx-${selected.id}`"
             :file-id="selected.id"
             :file-name="selected.fileName ?? undefined"
@@ -1532,13 +1709,46 @@ function indent(depth: number) {
       </div>
     </transition>
 
+    <!-- 更多独立于阅读器挂载，避免被全屏层遮挡。 -->
+    <Teleport to="body">
+      <div v-if="isMobile && moreOpen && selected" class="file-more-mask" @click.self="moreOpen = false">
+        <section class="file-more card" role="dialog" aria-modal="true" aria-labelledby="file-more-title">
+          <header class="summary-head">
+            <strong id="file-more-title">文件与操作</strong>
+            <button class="icon-btn" aria-label="关闭更多操作" @click="moreOpen = false"><AppIcon name="x" :size="18" /></button>
+          </header>
+          <div class="more-file-name">{{ selected.title || selected.fileName }}</div>
+          <p class="tiny muted">{{ selected.fileName }} · {{ formatSize(selected.fileSize) }} · {{ formatDate(selected.capturedAt) }} · 分析版本 {{ selected.analysisVersion }}</p>
+          <p v-if="statusText(selected)" class="file-status">{{ statusText(selected) }}</p>
+          <p v-if="selected.parseError" class="parse-error">{{ selected.parseError }}</p>
+          <div v-if="fullscreen" class="mode-switch" role="group" aria-label="阅读模式">
+            <button :class="{ on: previewMode === 'original' }" @click="setPreviewMode('original'); moreOpen = false">原文</button>
+            <button :class="{ on: previewMode === 'parsed' }" @click="setPreviewMode('parsed'); moreOpen = false">解析</button>
+          </div>
+          <div class="more-actions">
+            <button class="btn" @click="download(selected)">下载原文件</button>
+            <button class="btn" @click="renameFile(selected)">重命名</button>
+            <button class="btn" :disabled="previewLoading || editingParsed || previewSaving" @click="startEditParsed">编辑解析正文</button>
+            <button class="btn" :disabled="selected.analysisStatus === 'running' || previewSaving" @click="reanalyzeSelected">重新分析</button>
+          </div>
+          <label class="more-move">移动到分类
+            <select :value="selected.collectionId || ''" @change="onMoveChange">
+              <option value="">未分类</option>
+              <option v-for="o in moveOptions" :key="o.node.id" :value="o.node.id">{{ '　'.repeat(o.depth) }}{{ o.node.name }}</option>
+            </select>
+          </label>
+          <button class="btn danger" :disabled="previewSaving" @click="removeFile(selected)">删除文件</button>
+        </section>
+      </div>
+    </Teleport>
+
     <!-- 全屏阅读 -->
     <Teleport to="body">
-      <transition name="fade">
-        <div v-if="fullscreen && selected" class="reader-mask" @click.self="fullscreen = false">
+        <div v-if="fullscreen && selected" class="reader-mask" @click.self="exitReader">
           <div class="reader card">
             <div class="reader-topbar">
-              <div class="preview-tabs reader-tabs">
+              <div v-if="isMobile" class="reader-mobile-title">{{ selected.title || selected.fileName }}</div>
+              <div v-if="!isMobile" class="preview-tabs reader-tabs">
                 <div class="preview-tabs-scroll" role="tablist" aria-label="全屏已打开的文件">
                   <div
                     v-for="tab in previewTabs"
@@ -1566,7 +1776,7 @@ function indent(depth: number) {
                 </div>
               </div>
 
-              <div class="reader-add-wrap">
+              <div v-if="!isMobile" class="reader-add-wrap">
                 <button
                   class="reader-add-btn"
                   type="button"
@@ -1611,7 +1821,10 @@ function indent(depth: number) {
 
               <div class="reader-topbar-spacer" />
 
-              <button class="icon-btn sm" aria-label="退出全屏" title="退出全屏 (Esc)" @click="fullscreen = false">
+              <button v-if="isMobile" class="icon-btn sm" aria-label="文件更多操作" :aria-expanded="moreOpen" @click="moreOpen = true">
+                <AppIcon name="more" :size="18" />
+              </button>
+              <button class="icon-btn sm" aria-label="退出全屏" title="退出全屏 (Esc)" @click="exitReader">
                 <AppIcon name="x" :size="14" />
               </button>
             </div>
@@ -1707,7 +1920,6 @@ function indent(depth: number) {
             </div>
           </div>
         </div>
-      </transition>
     </Teleport>
   </div>
 </template>
@@ -2654,7 +2866,7 @@ function indent(depth: number) {
   background: rgba(20, 26, 22, 0.32);
   display: flex;
   justify-content: flex-end;
-  z-index: 50;
+  z-index: 1050;
 }
 .summary-drawer {
   width: 440px;
@@ -3109,10 +3321,125 @@ function indent(depth: number) {
   }
 }
 
-@media (max-width: 420px) {
-  /* 窄屏保持整行列表（上面 860 断点已定义），只收紧内边距 */
-  .file-card {
-    padding: 10px;
+.filter-context {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.reader-mobile-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+  font-weight: 600;
+}
+.file-more-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 1060;
+  display: flex;
+  align-items: flex-end;
+  background: rgba(20, 30, 24, 0.45);
+}
+.file-more {
+  box-sizing: border-box;
+  width: 100%;
+  max-height: calc(100dvh - env(safe-area-inset-top, 0px) - 12px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-radius: 18px 18px 0 0;
+  padding: 12px max(16px, env(safe-area-inset-right, 0px))
+    calc(16px + env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px));
+}
+.more-file-name {
+  margin-top: 8px;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+.file-more p { overflow-wrap: anywhere; }
+.more-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: 14px 0;
+}
+.more-move {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 16px;
+  font-size: 13px;
+}
+.more-move select {
+  min-width: 0;
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px;
+  color: var(--ink);
+  background: var(--surface);
+}
+.reader, .preview, .summary-drawer { box-sizing: border-box; }
+.reader-body { min-height: 0; }
+
+@media (max-width: 860px) {
+  .library { padding-bottom: env(safe-area-inset-bottom, 0px); }
+  .lib-toolbar { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+  .lib-toolbar .search-inline {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    min-height: 48px;
   }
+  .search-inline input { width: 100%; min-width: 0; }
+  .lib-toolbar .btn, .head-actions .btn, .filter-context .btn,
+  .empty .btn, .editor-actions .btn, .file-more .btn,
+  .file-more select, .file-more .mode-switch button { min-height: 44px; }
+  .file-more .icon-btn { width: 44px; height: 44px; }
+  .file-more select { font-size: 16px; }
+  .rail { max-height: calc(100dvh - env(safe-area-inset-top, 0px) - 24px); overscroll-behavior: contain; }
+  .rail-item { min-height: 44px; }
+  .rail-item-wrap { margin-left: min(calc(var(--tree-depth, 0) * 12px), 72px); }
+  .twist { flex: 0 0 44px; width: 44px; min-height: 44px; }
+  .rail-item-wrap:not(.has-twist) .rail-item { margin-left: 44px; }
+  .rail-item-wrap .rail-count { visibility: visible; }
+  .preview-head { align-items: center; gap: 4px; }
+  .preview-head > .file-badge, .preview-title .tiny { display: none; }
+  .preview-title .name { font-size: 15px; font-weight: 600; }
+  .preview-actions { padding: 0; justify-content: space-between; }
+  .preview .parse-error { display: none; }
+  .preview-body.plain { border-top: 0; }
+  .preview-body :deep(.markdown) { font-size: 15px; line-height: 1.85; }
+  .preview-body pre { font-size: 14px; }
+  .file-card { grid-template-columns: 38px minmax(0, 1fr); gap: 4px 12px; }
+  .file-card .file-name { -webkit-line-clamp: 2; font-weight: 600; }
+  .file-card .file-status { grid-column: 2; grid-row: auto; text-align: left; }
+  .file-row { grid-template-columns: 38px minmax(0, 1fr) auto; }
+  .file-row .file-badge { grid-row: 1 / span 3; width: 34px; height: 34px; }
+  .file-row .file-name { grid-column: 2 / -1; font-size: 14px; font-weight: 600; }
+  .file-row .file-meta:nth-child(3) { display: block; grid-column: 2; grid-row: 2; }
+  .file-row .file-meta:nth-child(4) { display: block; grid-column: 3; grid-row: 2; }
+  .file-row .file-status { grid-column: 2 / -1; }
+  .reader-topbar { min-height: 52px; padding: 4px 8px; }
+  .reader-topbar-spacer { display: none; }
+  .summary-drawer { padding-left: max(14px, env(safe-area-inset-left, 0px)); padding-right: max(14px, env(safe-area-inset-right, 0px)); }
+  .summary-body { overscroll-behavior: contain; }
+  .summary-actions .btn { min-height: 44px; }
+  .parsed-editor { min-height: 100%; }
+  .parsed-editor textarea { box-sizing: border-box; min-height: 220px; }
+  .editor-actions { position: sticky; bottom: 0; padding: 8px 0; background: var(--surface); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .preview, .preview-mask, .rail, .rail-mask { animation: none; transition: none; }
+}
+@media (max-width: 420px) {
+  .file-card { padding: 10px; }
 }
 </style>

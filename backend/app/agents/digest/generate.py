@@ -121,9 +121,14 @@ async def generate_digest(
     kind: str,
     period_start: date,
     period_end: date,
+    source_job_id: int | None = None,
 ) -> UUID:
     """生成并落库。返回 digest id。"""
     async with ctx.db.tx(user_id) as conn:
+        if source_job_id is not None:
+            existing = await digest_repo.digest_for_job(conn, source_job_id)
+            if existing:
+                return existing
         stats = await digest_repo.collect_stats(conn, period_start, period_end)
         top_items = stats.pop("topItems", [])
         # 候选证据：本期所有记录（含无标题的），用于校验建议的来源
@@ -149,6 +154,7 @@ async def generate_digest(
                 model=None,
                 prompt_version=DIGEST_VERSION,
                 evidence=[],
+                source_job_id=source_job_id,
             )
 
     prompt = (
@@ -204,6 +210,7 @@ async def generate_digest(
             model=settings.strong_model,
             prompt_version=DIGEST_VERSION,
             evidence=evidence,
+            source_job_id=source_job_id,
         )
         await infra_repo.record_usage(
             conn,

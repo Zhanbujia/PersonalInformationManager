@@ -20,7 +20,10 @@ export function useFullscreen() {
   }
 
   function onKey(e: KeyboardEvent): void {
-    if (e.key === 'Escape' && fs.value) fs.value = false
+    if (e.key !== 'Escape' || !fs.value) return
+    e.preventDefault()
+    e.stopImmediatePropagation()
+    fs.value = false
   }
 
   // 打开全屏时再入栈，确保返回键先退出全屏，再关闭文件详情。
@@ -39,11 +42,11 @@ export function useFullscreen() {
     document.body.style.overflow = active ? 'hidden' : ''
   })
 
-  window.addEventListener('keydown', onKey)
+  window.addEventListener('keydown', onKey, true)
   onUnmounted(() => {
     stopBackLayer()
     if (fs.value) document.body.style.overflow = ''
-    window.removeEventListener('keydown', onKey)
+    window.removeEventListener('keydown', onKey, true)
   })
 
   return { fs, setFs, toggle }

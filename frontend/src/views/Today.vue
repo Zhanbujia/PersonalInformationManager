@@ -6,7 +6,7 @@ import AppIcon from '@/components/AppIcon.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useItemsStore } from '@/stores/items'
 import { useOverviewStore } from '@/stores/overview'
-import { useTodosStore } from '@/stores/todos'
+import { captureTodosSession, isTodosSessionCurrent, useTodosStore } from '@/stores/todos'
 
 const auth = useAuthStore()
 const overview = useOverviewStore()
@@ -16,6 +16,24 @@ const router = useRouter()
 
 const draft = ref('')
 const saving = ref(false)
+const composing = ref(false)
+const busyTodos = ref(new Set<string>())
+const todoError = ref('')
+
+function onCaptureKeydown(event: KeyboardEvent) {
+  if (event.key !== 'Enter' || event.isComposing || composing.value || event.keyCode === 229) return
+  event.preventDefault()
+  void quickCapture()
+}
+
+async function loadTodos() {
+  todoError.value = ''
+  try {
+    await todos.fetch()
+  } catch {
+    todoError.value = '待办加载失败，请重试'
+  }
+}
 
 const now = new Date()
 const dateLine = `${now.getMonth() + 1} 月 ${now.getDate()} 日 · ${['周日', '周一', '周二', '周三', '周四', '周五', '周六'][now.getDay()]}`
@@ -79,14 +97,32 @@ async function quickCapture() {
 
 async function toggleTodo(id: string) {
   const todo = todos.open.find((t) => t.id === id)
-  if (!todo) return
-  await todos.toggle(todo)
-  await overview.fetch()
+  if (!todo || busyTodos.value.has(id) || todos.busy[id]) return
+  busyTodos.value.add(id)
+  const session = captureTodosSession()
+  try {
+    await todos.toggle(todo)
+    if (!isTodosSessionCurrent(session)) return
+    ElMessage.success('已完成')
+    todoError.value = todos.refreshError
+    try {
+      await overview.fetch()
+    } catch {
+      if (isTodosSessionCurrent(session)) todoError.value = '待办已完成，但今日统计刷新失败，请重新加载'
+    }
+  } catch {
+    if (isTodosSessionCurrent(session)) {
+      ElMessage.error('待办更新失败，请重试')
+      todoError.value = '待办更新失败，请重试'
+    }
+  } finally {
+    busyTodos.value.delete(id)
+  }
 }
 
 onMounted(() => {
-  overview.fetch()
-  todos.fetch().catch(() => void 0)
+  void overview.fetch().catch(() => ElMessage.error('最近记录加载失败，请稍后刷新'))
+  void loadTodos()
 })
 </script>
 
@@ -113,7 +149,10 @@ onMounted(() => {
           placeholder="一句话、一个链接、一段摘录…"
           aria-label="快速记录"
           :disabled="saving"
-          @keydown.enter="quickCapture"
+          enterkeyhint="send"
+          @compositionstart="composing = true"
+          @compositionend="composing = false"
+          @keydown="onCaptureKeydown"
         />
         <button class="btn" :disabled="!draft.trim() || saving" @click="quickCapture">
           {{ saving ? '收下中…' : '收下' }}
@@ -156,20 +195,25 @@ onMounted(() => {
           <button class="more" @click="router.push({ name: 'todos' })">全部待办 →</button>
         </div>
 
+        <div v-if="todoError" class="todo-error" role="alert">
+          <span>{{ todoError }}</span>
+          <button class="btn sm" :disabled="todos.loading" @click="loadTodos">重新加载</button>
+        </div>
         <div v-if="todos.loading && !todayTodos.length" class="mini-skeleton">
           <div class="skeleton" style="width: 70%" />
           <div class="skeleton" style="width: 55%" />
         </div>
 
-        <div v-else-if="!todayTodos.length" class="empty small">
+        <div v-else-if="!todayTodos.length && !todoError" class="empty small">
           <AppIcon name="check" :size="22" />
           <span>今天没有待办。记一条含「要做什么」的内容，后台会自动抽成待办。</span>
         </div>
 
         <ul v-else class="todo-list">
           <li v-for="t in todayTodos" :key="t.id" class="todo">
-            <button class="check" aria-label="标记完成" @click="toggleTodo(t.id)">
-              <AppIcon name="check" :size="12" :stroke="2.2" />
+            <button class="check" :disabled="busyTodos.has(t.id)" :aria-busy="busyTodos.has(t.id)" :aria-label="busyTodos.has(t.id) ? '正在完成' : `标记完成：${t.text}`" @click="toggleTodo(t.id)">
+              <span v-if="busyTodos.has(t.id)">…</span>
+              <AppIcon v-else name="check" :size="12" :stroke="2.2" />
             </button>
             <div class="todo-main">
               <div class="t-title">{{ t.text }}</div>
@@ -199,7 +243,8 @@ onMounted(() => {
         </div>
 
         <ul v-else class="rec-list">
-          <li v-for="r in stats.recent" :key="r.id" class="rec" @click="router.push({ name: 'inbox' })">
+          <li v-for="r in stats.recent" :key="r.id">
+            <RouterLink class="rec" :to="{ name: r.kind === 'file' ? 'library' : 'inbox', query: r.kind === 'file' ? { open: r.id } : { focus: r.id } }">
             <span class="rec-ico"><AppIcon :name="kindMeta(r.kind).icon" :size="15" /></span>
             <div class="rec-main">
               <div class="rec-title">{{ r.title || kindMeta(r.kind).label + '（待整理）' }}</div>
@@ -211,6 +256,7 @@ onMounted(() => {
                 <span v-else-if="r.analysisStatus === 'failed'" class="dot bad" />
               </div>
             </div>
+            </RouterLink>
           </li>
         </ul>
       </section>
@@ -356,7 +402,7 @@ onMounted(() => {
   border-bottom: 1px solid var(--line);
 }
 .todo:last-child,
-.rec:last-child {
+.rec-list > li:last-child .rec {
   border-bottom: none;
 }
 .check {
@@ -556,5 +602,23 @@ onMounted(() => {
   .rec {
     min-height: 52px;
   }
+}
+
+.rec { color: inherit; text-decoration: none; }
+.todo-error { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; color: var(--warn); }
+.check:disabled { color: var(--muted); cursor: wait; }
+.rec:focus-visible, .check:focus-visible, .more:focus-visible { outline: 2px solid var(--green); outline-offset: 3px; }
+@media (max-width: 860px) {
+  .hero { order: 0; }
+  .dash-grid { order: 1; }
+  .stats { order: 2; }
+  .review-teaser { order: 3; }
+  .stat .num { font-size: 18px; }
+  .quick .input, .quick .btn, .more, .todo-error .btn { min-height: 44px; }
+  .hero-top > .btn { display: inline-flex; min-height: 44px; white-space: nowrap; }
+  .hero-top { gap: 10px; }
+  .t-title, .rec-title { font-size: 15px; }
+  .rec-title { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  .rec { align-items: center; padding-block: 12px; }
 }
 </style>

@@ -1,5 +1,45 @@
 import { defineStore } from 'pinia'
+import * as client from '@/api/client'
 import { http, ApiError, downloadFile } from '@/api/client'
+import { getApiBase } from '@/api/endpoint'
+
+// 中央 API 更新前也冻结服务器和凭证，避免批次跨会话继续发送。
+const sessions = client as typeof client & {
+  captureSession?: () => unknown
+  isSessionCurrent?: (session: any) => boolean
+  assertSession?: (session: any) => void
+}
+function capture() {
+  return { central: sessions.captureSession?.(), token: client.getToken(), base: getApiBase() }
+}
+function current(s: ReturnType<typeof capture>) {
+  return s.token === client.getToken() && s.base === getApiBase()
+    && (!sessions.isSessionCurrent || sessions.isSessionCurrent(s.central))
+}
+
+export type UploadOutcome = 'ok' | 'dup' | 'failed' | 'not attempted'
+export interface UploadResult {
+  file: File
+  status: UploadOutcome
+  message: string
+}
+export interface UploadBatch {
+  ok: number
+  dup: number
+  failed: number
+  notAttempted: number
+  results: UploadResult[]
+  collectionId: string | null
+  refreshError?: string
+}
+export type ImportFilter = 'active' | 'all' | 'failed'
+type ImportPage = ImportBoard & { total: number; limit: number; offset: number }
+const uploadSessions = new WeakMap<object, ReturnType<typeof capture>>()
+const requests = new WeakMap<object, { files: number; imports: number; collections: number; filesPending: number; importsPending: number }>()
+function versions(store: object) {
+  if (!requests.has(store)) requests.set(store, { files: 0, imports: 0, collections: 0, filesPending: 0, importsPending: 0 })
+  return requests.get(store)!
+}
 import type {
   Collection,
   CollectionSummary,
@@ -30,6 +70,11 @@ interface LibraryState {
   importTasks: ImportTask[]
   importSummary: ImportSummary | null
   importsLoading: boolean
+  importTotal: number
+  importPage: number
+  importPageSize: number
+  importFilter: ImportFilter
+  uploadBatch: UploadBatch | null
   /** 面板是否打开：上传完成会自动打开，顶栏按钮也能开关 */
   importPanelOpen: boolean
 }
@@ -52,23 +97,43 @@ export const useLibraryStore = defineStore('library', {
     importTasks: [],
     importSummary: null,
     importsLoading: false,
+    importTotal: 0,
+    importPage: 1,
+    importPageSize: 10,
+    importFilter: 'active',
+    uploadBatch: null,
     importPanelOpen: false,
   }),
 
   actions: {
     async fetchCollections() {
+      const session = capture()
+      const seq = ++versions(this).collections
       const r = await http.get<{
         collections: Collection[]
         uncategorized: number
         total: number
       }>('/library/collections')
+      if (!current(session) || seq !== versions(this).collections) return
       this.collections = r.collections
       this.uncategorized = r.uncategorized
       this.total = r.total
     },
 
-    async fetchFiles(reset = true): Promise<void> {
-      this.loading = true
+    invalidateFiles() {
+      ++versions(this).files
+      this.loading = false
+    },
+
+    async fetchFiles(reset = true, silent = false): Promise<void> {
+      if (silent && versions(this).filesPending) return
+      const session = capture()
+      const seq = ++versions(this).files
+      versions(this).filesPending = seq
+      const key = () => JSON.stringify([this.collectionFilter, this.q, this.ext, this.filePage, this.filePageSize])
+      const snapshot = key()
+      const valid = () => current(session) && seq === versions(this).files && key() === snapshot
+      if (!silent) this.loading = true
       try {
         const pageNo = reset ? this.filePage : this.filePage + 1
         const p = new URLSearchParams()
@@ -79,16 +144,22 @@ export const useLibraryStore = defineStore('library', {
         p.set('limit', String(this.filePageSize))
         p.set('offset', String(Math.max(0, pageNo - 1) * this.filePageSize))
         const page = await http.get<LibraryPage>(`/library/files?${p.toString()}`)
+        if (!valid()) return
+        const maxPage = Math.max(1, Math.ceil(page.total / Math.max(1, this.filePageSize)))
+        if (pageNo > maxPage) {
+          this.filePage = maxPage
+          this.loading = false
+          versions(this).filesPending = 0
+          return this.fetchFiles(true, silent)
+        }
         this.files = page.items
         this.fileTotal = page.total
         this.filePage = pageNo
-        const maxPage = Math.max(1, Math.ceil(page.total / Math.max(1, this.filePageSize)))
-        if (this.filePage > maxPage) {
-          this.filePage = maxPage
-          return this.fetchFiles(true)
-        }
+      } catch (e) {
+        if (valid()) throw e
       } finally {
-        this.loading = false
+        if (seq === versions(this).files) this.loading = false
+        if (seq === versions(this).filesPending) versions(this).filesPending = 0
       }
     },
 
@@ -103,15 +174,36 @@ export const useLibraryStore = defineStore('library', {
     },
 
     /** 拉取「导入状态」：每个文件的阶段、进度、速度 + 整体汇总 */
-    async fetchImports() {
-      this.importsLoading = true
+    async fetchImports(silent = false): Promise<ImportPage | undefined> {
+      if (silent && versions(this).importsPending) return
+      const session = capture()
+      const seq = ++versions(this).imports
+      versions(this).importsPending = seq
+      const key = () => JSON.stringify([this.importFilter, this.importPage, this.importPageSize])
+      const snapshot = key()
+      const valid = () => current(session) && seq === versions(this).imports && key() === snapshot
+      if (!silent) this.importsLoading = true
       try {
-        const r = await http.get<ImportBoard>('/library/imports?limit=60')
+        const p = new URLSearchParams({ status: this.importFilter,
+          limit: String(this.importPageSize), offset: String((this.importPage - 1) * this.importPageSize) })
+        const r = await http.get<ImportPage>(`/library/imports?${p}`)
+        if (!valid()) return
+        const max = Math.max(1, Math.ceil(r.total / this.importPageSize))
+        if (this.importPage > max) {
+          this.importPage = max
+          this.importsLoading = false
+          versions(this).importsPending = 0
+          return this.fetchImports(silent)
+        }
         this.importTasks = r.items
         this.importSummary = r.summary
+        this.importTotal = r.total
         return r
+      } catch (e) {
+        if (valid()) throw e
       } finally {
-        this.importsLoading = false
+        if (seq === versions(this).imports) this.importsLoading = false
+        if (seq === versions(this).importsPending) versions(this).importsPending = 0
       }
     },
 
@@ -171,34 +263,67 @@ export const useLibraryStore = defineStore('library', {
       await this.fetchFiles(true)
     },
 
-    /** 顺序上传多个文件；重复文件跳过并计数。`collectionId` 为 null/未分类时不带。 */
-    async uploadFiles(files: File[], collectionId: string | null) {
+    async uploadFiles(files: File[], collectionId: string | null): Promise<UploadBatch> {
+      if (this.uploading) throw new Error('已有上传批次进行中，请稍后重试')
+      const session = capture()
+      const batch: UploadBatch = { ok: 0, dup: 0, failed: 0, notAttempted: files.length,
+        collectionId, results: files.map(file => ({ file, status: 'not attempted', message: '尚未尝试' })) }
       this.uploading = true
-      let ok = 0
-      let dup = 0
+      uploadSessions.set(this, session)
+      this.uploadBatch = batch
       try {
-        for (const f of files) {
-          const form = new FormData()
-          form.append('file', f)
-          if (collectionId && collectionId !== 'uncategorized') {
-            form.append('collectionId', collectionId)
-          }
+        for (const result of batch.results) {
+          if (!current(session)) break
           try {
+            sessions.assertSession?.(session.central)
+            const form = new FormData()
+            form.append('file', result.file)
+            if (collectionId && collectionId !== 'uncategorized') form.append('collectionId', collectionId)
             await http.upload<{ id: string }>('/items/upload', form)
-            ok++
+            result.status = 'ok'
+            result.message = '已上传，等待后台解析'
+            batch.ok++
           } catch (e) {
             if (e instanceof ApiError && e.code === 'duplicate_content') {
-              dup++
-              continue
+              result.status = 'dup'
+              result.message = '内容已存在，已跳过'
+              batch.dup++
+            } else {
+              result.status = 'failed'
+              result.message = (e as Error).message || '上传失败'
+              batch.failed++
             }
-            throw e
           }
+          batch.notAttempted--
+          if (current(session)) this.uploadBatch = { ...batch }
+          if (!current(session)) break
         }
+        if (batch.notAttempted) {
+          for (const r of batch.results) if (r.status === 'not attempted') r.message = '会话已变化，未发送'
+        }
+        if (current(session)) {
+          const refreshed = await Promise.allSettled([this.refresh(), this.fetchImports(true)])
+          if (refreshed.some(r => r.status === 'rejected')) batch.refreshError = '上传结果已记录，但列表刷新失败，请手动刷新'
+          if (current(session)) this.uploadBatch = { ...batch }
+        }
+        return batch
       } finally {
         this.uploading = false
+        if (!current(session)) this.uploadBatch = null
       }
-      await this.refresh()
-      return { ok, dup }
+    },
+
+    async retryFailedUploads(): Promise<UploadBatch | undefined> {
+      const batch = this.uploadBatch
+      const session = uploadSessions.get(this)
+      if (!batch || !session) return
+      if (!current(session)) {
+        this.uploadBatch = null
+        throw new Error('会话已变化，请在当前账号下重新选择文件')
+      }
+      const files = batch.results.filter(r => r.status === 'failed').map(r => r.file)
+      if (!files.length) return
+      return this.uploadFiles(files, batch.collectionId)
     },
 
     async removeFile(id: string) {
