@@ -96,6 +96,8 @@ async def patch_todo(
             text=body.text,
             status=body.status,
             due_date=body.due_date,
+            # PATCH 里显式传 dueDate: null 才是"清除日期"；不传则不修改
+            clear_due="dueDate" in body.model_fields_set and body.due_date is None,
             priority=body.priority,
         )
     if not row:

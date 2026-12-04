@@ -444,3 +444,87 @@ async def save_collection_summary(
         (str(user_id), str(collection_id), content_md, model, src_hash),
     )
     return await cur.fetchone()
+
+
+async def batch_move_files(
+    conn: AsyncConnection, item_ids: list[UUID], collection_id: UUID | None
+) -> list[UUID]:
+    """批量移动文件到分类（None = 未分类）。
+
+    只更新属于当前用户、未删除的文件；RLS 负责租户边界。
+    返回真正被更新的 id，调用方据此算出失败项。
+    """
+    cur = await conn.execute(
+        """
+        update items
+           set collection_id = %s, updated_at = now()
+         where id = any(%s::uuid[])
+           and kind = 'file' and deleted_at is null
+        returning id
+        """,
+        (None if collection_id is None else str(collection_id), [str(i) for i in item_ids]),
+    )
+    return [r["id"] for r in await cur.fetchall()]
+
+
+async def batch_delete_files(conn: AsyncConnection, item_ids: list[UUID]) -> list[UUID]:
+    """批量软删除文件，语义与单条删除一致（保留原文便于事后找回）。"""
+    cur = await conn.execute(
+        """
+        update items
+           set deleted_at = now(), updated_at = now()
+         where id = any(%s::uuid[])
+           and kind = 'file' and deleted_at is null
+        returning id
+        """,
+        ([str(i) for i in item_ids],),
+    )
+    return [r["id"] for r in await cur.fetchall()]
+
+
+async def cancel_queued_ingest(
+    conn: AsyncConnection, item_id: UUID, user_id: UUID
+) -> str:
+    """取消尚未被 worker 领取的解析任务。
+
+    返回 `cancelled` / `running` / `none`。
+    已开始的任务不强行打断：worker 没有安全的取消点，硬改状态会让分析结果
+    与任务记录不一致，因此让用户等它跑完。
+    """
+    cur = await conn.execute(
+        """
+        select id, locked_at from jobs
+         where kind = 'ingest' and finished_at is null
+           and payload->>'itemId' = %s and payload->>'userId' = %s
+         order by id desc limit 1
+        """,
+        (str(item_id), str(user_id)),
+    )
+    job = await cur.fetchone()
+    if not job:
+        return "none"
+    if job["locked_at"] is not None:
+        return "running"
+    await conn.execute(
+        """
+        update jobs
+           set finished_at = now(), locked_at = null,
+               result = '{"cancelled": true}'::jsonb
+         where id = %s
+        """,
+        (job["id"],),
+    )
+    return "cancelled"
+
+
+async def mark_ingest_cancelled(conn: AsyncConnection, item_id: UUID) -> None:
+    """把文件标记为「已跳过解析」，让导入面板不再显示为排队中。"""
+    await conn.execute(
+        """
+        update items
+           set ingest_stage = 'skipped', analysis_status = 'skipped',
+               ingest_progress = 0, ingest_finished_at = now(), updated_at = now()
+         where id = %s and deleted_at is null
+        """,
+        (str(item_id),),
+    )

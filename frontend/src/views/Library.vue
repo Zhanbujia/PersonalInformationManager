@@ -13,11 +13,14 @@ import Pager from '@/components/Pager.vue'
 import { fetchBlobUrl, http } from '@/api/client'
 import { pushBackLayer } from '@/native/back'
 import { isNativeApp } from '@/api/endpoint'
+import { loadReading, saveReading } from '@/native/reading'
+import { useAuthStore } from '@/stores/auth'
 import { useLibraryStore } from '@/stores/library'
 import type { UploadBatch } from '@/stores/library'
 import type { Collection, CollectionSummary, LibraryFile, LibraryPage } from '@/types'
 
 const store = useLibraryStore()
+const auth = useAuthStore()
 const route = useRoute()
 const router = useRouter()
 const mobileQuery = window.matchMedia('(max-width: 860px)')
@@ -148,17 +151,55 @@ let restoreVersion = 0
 function memoryFor(id: string): TabScrollMemory {
   let m = scrollMemory.get(id)
   if (!m) {
+    const stored = loadReading(auth.user?.id || '', id)
     m = {
-      body: { original: 0, parsed: 0 },
-      readerBody: { original: 0, parsed: 0 },
-      iframe: 0,
-      readerIframe: 0,
-      pdfPage: 1,
-      pdfTop: 0,
+      body: { original: stored?.body.original ?? 0, parsed: stored?.body.parsed ?? 0 },
+      readerBody: {
+        original: stored?.readerBody.original ?? 0,
+        parsed: stored?.readerBody.parsed ?? 0,
+      },
+      iframe: stored?.iframe ?? 0,
+      readerIframe: stored?.readerIframe ?? 0,
+      pdfPage: stored?.pdfPage ?? 1,
+      pdfTop: stored?.pdfTop ?? 0,
     }
+    if (stored?.mode) tabModes.set(id, stored.mode)
     scrollMemory.set(id, m)
   }
   return m
+}
+
+/** 阅读位置写盘：防抖，避免滚动时每一帧都碰 localStorage。 */
+const readingSaves = new Map<string, number>()
+function persistReading(id: string): void {
+  window.clearTimeout(readingSaves.get(id))
+  readingSaves.set(id, window.setTimeout(() => {
+    readingSaves.delete(id)
+    flushReading(id)
+  }, 500))
+}
+
+function flushReading(id: string): void {
+  const userId = auth.user?.id
+  const m = scrollMemory.get(id)
+  if (!userId || !m) return
+  saveReading(userId, id, {
+    body: { ...m.body },
+    readerBody: { ...m.readerBody },
+    iframe: m.iframe,
+    readerIframe: m.readerIframe,
+    pdfPage: m.pdfPage,
+    pdfTop: m.pdfTop,
+    mode: selected.value?.id === id ? previewMode.value : tabModes.get(id),
+  })
+}
+
+function flushAllReading(): void {
+  for (const [id, timer] of readingSaves) {
+    window.clearTimeout(timer)
+    readingSaves.delete(id)
+    flushReading(id)
+  }
 }
 type ViewerView = { toggleFullscreen: () => void }
 const pdfViewerRef = ref<ViewerView | null>(null)
@@ -510,6 +551,7 @@ onMounted(() => {
   disposeBackLayer = pushBackLayer(closeTopLayer)
   mobileQuery.addEventListener('change', onViewportChange)
   window.addEventListener('beforeunload', onBeforeUnload)
+  window.addEventListener('pagehide', flushAllReading)
   window.addEventListener('message', onPreviewMessage)
   store
     .refresh()
@@ -525,8 +567,10 @@ onMounted(() => {
 onUnmounted(() => {
   ++addSearchSeq
   disposeBackLayer?.()
+  flushAllReading()
   mobileQuery.removeEventListener('change', onViewportChange)
   window.removeEventListener('beforeunload', onBeforeUnload)
+  window.removeEventListener('pagehide', flushAllReading)
   window.clearTimeout(debounce)
   window.clearTimeout(addSearchTimer)
   window.clearInterval(timer)
@@ -763,12 +807,14 @@ function onPreviewScroll(e: Event): void {
   const id = selected.value?.id
   if (!id || suppressScrollSave) return
   memoryFor(id).body[previewMode.value] = (e.currentTarget as HTMLElement).scrollTop
+  persistReading(id)
 }
 
 function onPdfPage(page: number): void {
   const id = selected.value?.id
   if (!id || suppressScrollSave) return
   memoryFor(id).pdfPage = Math.max(1, page)
+  persistReading(id)
 }
 
 function onPdfScroll(state: { top: number; page: number }): void {
@@ -777,12 +823,14 @@ function onPdfScroll(state: { top: number; page: number }): void {
   const mem = memoryFor(id)
   mem.pdfPage = Math.max(1, state.page)
   mem.pdfTop = Math.max(0, state.top)
+  persistReading(id)
 }
 
 function onReaderScroll(e: Event): void {
   const id = selected.value?.id
   if (!id || suppressScrollSave) return
   memoryFor(id).readerBody[previewMode.value] = (e.currentTarget as HTMLElement).scrollTop
+  persistReading(id)
 }
 
 function onPreviewMessage(e: MessageEvent): void {
@@ -792,10 +840,12 @@ function onPreviewMessage(e: MessageEvent): void {
   if (data?.type !== 'pim-preview-scroll') return
   if (originalFrameRef.value?.contentWindow === e.source) {
     memoryFor(id).iframe = Number(data.top) || 0
+    persistReading(id)
     return
   }
   if (readerFrameRef.value?.contentWindow === e.source) {
     memoryFor(id).readerIframe = Number(data.top) || 0
+    persistReading(id)
   }
 }
 
@@ -855,7 +905,10 @@ async function setPreviewMode(mode: PreviewMode): Promise<void> {
   const id = selected.value?.id
   if (id) tabModes.set(id, mode)
   previewMode.value = mode
-  if (id) void restoreScrollFor(id, openSeq)
+  if (id) {
+    persistReading(id)
+    void restoreScrollFor(id, openSeq)
+  }
 }
 
 function activateTab(f: LibraryFile): void {
@@ -868,6 +921,7 @@ async function closeTab(id: string): Promise<void> {
   if (selected.value?.id === id) editingParsed.value = false
   const idx = previewTabs.value.findIndex((t) => t.id === id)
   if (idx < 0) return
+  flushReading(id)
   previewTabs.value.splice(idx, 1)
   scrollMemory.delete(id)
   tabModes.delete(id)
@@ -879,6 +933,8 @@ async function closeTab(id: string): Promise<void> {
 
 async function closePreview(): Promise<void> {
   if (!(await allowLeaveEdit())) return
+  const leaving = selected.value?.id
+  if (leaving) flushReading(leaving)
   editingParsed.value = false
   moreOpen.value = false
   closePreviewOnFullscreenExit.value = false
@@ -900,7 +956,10 @@ async function openFile(f: LibraryFile, opts: { keepFullscreen?: boolean } = {})
   moreOpen.value = false
   const seq = ++openSeq
   const prev = selected.value
-  if (prev && prev.id !== f.id) tabModes.set(prev.id, previewMode.value)
+  if (prev && prev.id !== f.id) {
+    tabModes.set(prev.id, previewMode.value)
+    flushReading(prev.id)
+  }
   const existing = previewTabs.value.findIndex((t) => t.id === f.id)
   if (isMobile.value) {
     previewTabs.value = [f]
@@ -1189,6 +1248,137 @@ function statusText(f: LibraryFile) {
 function indent(depth: number) {
   return { paddingLeft: `${isMobile.value ? 10 : 10 + depth * 14}px` }
 }
+
+/* ---------------- 多选与批量操作 ---------------- */
+const selectMode = ref(false)
+const selectedIds = ref(new Set<string>())
+const batchBusy = ref(false)
+const batchMoveOpen = ref(false)
+const batchMoveTarget = ref<string>('')
+let pressTimer: number | undefined
+let pressFired = false
+
+const batchMoveOptions = computed(() =>
+  [...store.collections].sort((a, b) =>
+    a.path.join('/').localeCompare(b.path.join('/'), 'zh-CN'),
+  ),
+)
+
+function enterSelect(id?: string) {
+  selectMode.value = true
+  if (id) {
+    const next = new Set(selectedIds.value)
+    next.add(id)
+    selectedIds.value = next
+  }
+}
+
+function exitSelect() {
+  selectMode.value = false
+  selectedIds.value = new Set()
+  batchMoveOpen.value = false
+}
+
+function togglePick(id: string) {
+  const next = new Set(selectedIds.value)
+  if (next.has(id)) next.delete(id)
+  else next.add(id)
+  selectedIds.value = next
+}
+
+function selectAllPage() {
+  selectedIds.value = new Set(store.files.map((f) => f.id))
+}
+
+function clearPick() {
+  selectedIds.value = new Set()
+}
+
+function onPressStart(f: LibraryFile, event: PointerEvent) {
+  if (selectMode.value || event.pointerType === 'mouse') return
+  pressFired = false
+  window.clearTimeout(pressTimer)
+  pressTimer = window.setTimeout(() => {
+    pressFired = true
+    enterSelect(f.id)
+  }, 480)
+}
+
+function onPressEnd() {
+  window.clearTimeout(pressTimer)
+  // 长按后可能没有后续 click（比如手指滑走触发 pointercancel），
+  // 延迟清标记，避免下一次正常点击被误吞。
+  if (pressFired) {
+    window.setTimeout(() => { pressFired = false }, 400)
+  }
+}
+
+function onFileTap(f: LibraryFile) {
+  if (pressFired) {
+    pressFired = false
+    return
+  }
+  if (selectMode.value) togglePick(f.id)
+  else void openFile(f)
+}
+
+async function batchDelete() {
+  const ids = [...selectedIds.value]
+  if (!ids.length || batchBusy.value) return
+  try {
+    await ElMessageBox.confirm(
+      `删除选中的 ${ids.length} 个文件？记录会软删除，解析与引用将不再出现。`,
+      '批量删除',
+      { confirmButtonText: `删除 ${ids.length} 个`, cancelButtonText: '取消', type: 'warning' },
+    )
+  } catch { return }
+  batchBusy.value = true
+  try {
+    const result = await store.batchFiles(ids, 'delete')
+    if (result.failed.length) {
+      ElMessage.warning(`已删除 ${result.updated.length} 个，${result.failed.length} 个未能删除（可能已被删除）`)
+    } else {
+      ElMessage.success(`已删除 ${result.updated.length} 个文件`)
+    }
+    const left = new Set(result.failed)
+    selectedIds.value = left
+    if (!left.size) selectMode.value = false
+  } catch (err) {
+    ElMessage.error((err as Error).message)
+  } finally {
+    batchBusy.value = false
+  }
+}
+
+async function batchMove() {
+  const ids = [...selectedIds.value]
+  if (!ids.length || batchBusy.value) return
+  const target = batchMoveTarget.value || null
+  const targetName = target
+    ? batchMoveOptions.value.find((c) => c.id === target)?.name || '所选分类'
+    : '未分类'
+  batchBusy.value = true
+  try {
+    const result = await store.batchFiles(ids, 'move', target)
+    if (result.failed.length) {
+      ElMessage.warning(`已移动 ${result.updated.length} 个到「${targetName}」，${result.failed.length} 个失败`)
+    } else {
+      ElMessage.success(`已移动 ${result.updated.length} 个到「${targetName}」`)
+    }
+    batchMoveOpen.value = false
+    selectedIds.value = new Set(result.failed)
+    if (!result.failed.length) selectMode.value = false
+  } catch (err) {
+    ElMessage.error((err as Error).message)
+  } finally {
+    batchBusy.value = false
+  }
+}
+
+function cancelUploads() {
+  if (!store.cancelUploads()) return
+  ElMessage.info('已取消未发送的文件；已经发出的上传可能仍会入库')
+}
 </script>
 
 <template>
@@ -1337,18 +1527,33 @@ function indent(depth: number) {
           <AppIcon name="upload" :size="15" />
           {{ store.uploading ? '上传中…' : '上传' }}
         </button>
+        <button v-if="!selectMode" class="btn sm pick-toggle" :disabled="!store.files.length" @click="enterSelect()">选择</button>
+        <button v-else class="btn sm pick-toggle" @click="exitSelect">退出选择</button>
         <input ref="fileInput" type="file" multiple :accept="accept" hidden @change="onFileChange" />
       </div>
 
+      <div v-if="selectMode" class="select-bar card" aria-live="polite">
+        <span class="select-count">已选 <strong>{{ selectedIds.size }}</strong> 项</span>
+        <div class="select-actions">
+          <button class="btn sm" :disabled="!store.files.length" @click="selectAllPage">全选本页</button>
+          <button class="btn sm" :disabled="!selectedIds.size" @click="clearPick">清空</button>
+          <button class="btn sm" :disabled="!selectedIds.size || batchBusy" @click="batchMoveOpen = true">移动到…</button>
+          <button class="btn sm danger" :disabled="!selectedIds.size || batchBusy" @click="batchDelete">{{ batchBusy ? '处理中…' : '删除' }}</button>
+        </div>
+      </div>
+
       <section v-if="store.uploadBatch" class="card" aria-label="本批上传结果" aria-live="polite">
-        <p>本批上传：成功 {{ store.uploadBatch.ok }}，重复 {{ store.uploadBatch.dup }}，失败 {{ store.uploadBatch.failed }}，未尝试 {{ store.uploadBatch.notAttempted }}</p>
+        <p>本批上传：成功 {{ store.uploadBatch.ok }}，重复 {{ store.uploadBatch.dup }}，失败 {{ store.uploadBatch.failed }}，取消 {{ store.uploadBatch.cancelled }}，未尝试 {{ store.uploadBatch.notAttempted }}</p>
         <p v-if="store.uploadBatch.refreshError" role="status">{{ store.uploadBatch.refreshError }}</p>
-        <button v-if="store.uploadBatch.failed" class="btn sm" :disabled="store.uploading" @click="retryFailedUploads">仅重试失败文件（{{ store.uploadBatch.failed }}）</button>
+        <div class="batch-actions">
+          <button v-if="store.uploading" class="btn sm danger" @click="cancelUploads">取消剩余上传</button>
+          <button v-if="store.uploadBatch.failed" class="btn sm" :disabled="store.uploading" @click="retryFailedUploads">仅重试失败文件（{{ store.uploadBatch.failed }}）</button>
+        </div>
         <details>
           <summary>逐文件结果</summary>
           <ul>
             <li v-for="(result, index) in store.uploadBatch.results" :key="index">
-              {{ result.file.name }} · {{ { ok: '成功', dup: '重复', failed: '失败', 'not attempted': '未尝试' }[result.status] }} · {{ result.message }}
+              {{ result.file.name }} · {{ { ok: '成功', dup: '重复', failed: '失败', cancelled: '已取消', 'not attempted': '未尝试' }[result.status] }} · {{ result.message }}
             </li>
           </ul>
         </details>
@@ -1378,20 +1583,28 @@ function indent(depth: number) {
         <button v-else class="btn primary" :disabled="store.uploading" @click="pickFiles">上传第一份文件</button>
       </div>
 
-      <div v-else-if="store.view === 'grid'" class="grid">
+      <div v-else-if="store.view === 'grid'" class="grid" :class="{ selecting: selectMode }">
         <div
           v-for="f in store.files"
           :key="f.id"
           class="file-card"
-          :class="{ sel: selected?.id === f.id }"
+          :class="{ sel: selected?.id === f.id, picked: selectedIds.has(f.id) }"
           role="button"
           tabindex="0"
-          title="单击预览；右上角按钮全屏"
-          :aria-label="`${f.title || f.fileName || '未命名'}，单击预览，右上角按钮全屏`"
-          @click="onFileClick(f)"
-          @keydown.enter.prevent="onFileClick(f)"
-          @keydown.space.prevent="onFileClick(f)"
+          :title="selectMode ? '点击选择 / 取消' : '单击预览；右上角按钮全屏'"
+          :aria-label="`${f.title || f.fileName || '未命名'}，${selectMode ? '点击选择' : '单击预览，右上角按钮全屏'}`"
+          :aria-pressed="selectMode ? selectedIds.has(f.id) : undefined"
+          @click="onFileTap(f)"
+          @keydown.enter.prevent="onFileTap(f)"
+          @keydown.space.prevent="onFileTap(f)"
+          @pointerdown="onPressStart(f, $event)"
+          @pointerup="onPressEnd"
+          @pointerleave="onPressEnd"
+          @pointercancel="onPressEnd"
         >
+          <span v-if="selectMode" class="pick" :class="{ on: selectedIds.has(f.id) }" aria-hidden="true">
+            <AppIcon v-if="selectedIds.has(f.id)" name="check" :size="12" :stroke="2.6" />
+          </span>
           <span class="file-badge" :class="typeClass(f)">{{ extLabel(f) }}</span>
           <span class="file-name">{{ f.title || f.fileName || '未命名' }}</span>
           <span class="file-meta">{{ formatSize(f.fileSize) }} · {{ formatDate(f.capturedAt) }}</span>
@@ -1399,6 +1612,7 @@ function indent(depth: number) {
             {{ statusText(f) }}
           </span>
           <button
+            v-if="!selectMode"
             class="card-full"
             type="button"
             title="全屏阅读"
@@ -1411,20 +1625,28 @@ function indent(depth: number) {
         </div>
       </div>
 
-      <div v-else class="file-list card flush">
+      <div v-else class="file-list card flush" :class="{ selecting: selectMode }">
         <div
           v-for="f in store.files"
           :key="f.id"
           class="file-row"
-          :class="{ sel: selected?.id === f.id }"
-          title="单击预览；右侧按钮全屏"
+          :class="{ sel: selected?.id === f.id, picked: selectedIds.has(f.id) }"
+          :title="selectMode ? '点击选择 / 取消' : '单击预览；右侧按钮全屏'"
           role="button"
           tabindex="0"
-          :aria-label="`${f.title || f.fileName || '未命名'}，打开阅读`"
-          @keydown.enter.prevent="onFileClick(f)"
-          @keydown.space.prevent="onFileClick(f)"
-          @click="onFileClick(f)"
+          :aria-label="`${f.title || f.fileName || '未命名'}，${selectMode ? '选择' : '打开阅读'}`"
+          :aria-pressed="selectMode ? selectedIds.has(f.id) : undefined"
+          @keydown.enter.prevent="onFileTap(f)"
+          @keydown.space.prevent="onFileTap(f)"
+          @click="onFileTap(f)"
+          @pointerdown="onPressStart(f, $event)"
+          @pointerup="onPressEnd"
+          @pointerleave="onPressEnd"
+          @pointercancel="onPressEnd"
         >
+          <span v-if="selectMode" class="pick" :class="{ on: selectedIds.has(f.id) }" aria-hidden="true">
+            <AppIcon v-if="selectedIds.has(f.id)" name="check" :size="12" :stroke="2.6" />
+          </span>
           <span class="file-badge small" :class="typeClass(f)">{{ extLabel(f) }}</span>
           <span class="file-name">{{ f.title || f.fileName || '未命名' }}</span>
           <span class="file-meta">{{ formatSize(f.fileSize) }}</span>
@@ -1433,6 +1655,7 @@ function indent(depth: number) {
             {{ statusText(f) }}
           </span>
           <button
+            v-if="!selectMode"
             class="row-full"
             type="button"
             title="全屏阅读"
@@ -1921,6 +2144,25 @@ function indent(depth: number) {
           </div>
         </div>
     </Teleport>
+
+    <el-dialog v-model="batchMoveOpen" title="移动所选文件" width="min(460px, calc(100% - 24px))" :close-on-press-escape="true">
+      <p class="small muted" style="margin-top: 0">已选 {{ selectedIds.size }} 个文件，移动后可随时再调整。</p>
+      <div class="move-list">
+        <button
+          v-for="o in [{ id: '', name: '未分类' }, ...batchMoveOptions.map((c) => ({ id: c.id, name: `${'　'.repeat(c.depth)}${c.name}` }))]"
+          :key="o.id || 'none'"
+          class="move-item"
+          :class="{ on: batchMoveTarget === o.id }"
+          @click="batchMoveTarget = o.id"
+        >
+          {{ o.name }}
+        </button>
+      </div>
+      <template #footer>
+        <button class="btn sm" @click="batchMoveOpen = false">取消</button>
+        <button class="btn sm primary" :disabled="batchBusy" @click="batchMove">{{ batchBusy ? '移动中…' : '移到这里' }}</button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -3442,4 +3684,102 @@ function indent(depth: number) {
 @media (max-width: 420px) {
   .file-card { padding: 10px; }
 }
-</style>
+
+/* ---------------- 多选与批量操作 ---------------- */
+.select-bar {
+  position: sticky;
+  top: 8px;
+  z-index: 20;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+  padding: 8px 12px;
+}
+.select-count strong {
+  color: var(--green);
+}
+.select-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.file-card,
+.file-row {
+  position: relative;
+}
+.pick {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border: 1.5px solid var(--line-2);
+  border-radius: 6px;
+  background: var(--surface);
+  color: #fff;
+}
+.pick.on {
+  border-color: var(--green);
+  background: var(--green);
+}
+.grid.selecting .file-card {
+  padding-left: 34px;
+}
+.file-list.selecting .file-row {
+  padding-left: 40px;
+}
+.file-card.picked,
+.file-row.picked {
+  border-color: color-mix(in srgb, var(--green) 55%, var(--line));
+  background: var(--green-soft);
+}
+.file-row.picked {
+  box-shadow: inset 3px 0 0 var(--green);
+}
+.batch-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.move-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 52vh;
+  overflow: auto;
+}
+.move-item {
+  min-height: 44px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+}
+.move-item.on {
+  border-color: var(--green);
+  background: var(--green-soft);
+  color: var(--green);
+}
+@media (max-width: 860px) {
+  .select-bar {
+    top: 4px;
+  }
+  .select-actions {
+    flex: 1 1 100%;
+  }
+  .select-actions .btn {
+    flex: 1 1 auto;
+    min-height: 44px;
+  }
+}</style>

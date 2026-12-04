@@ -17,7 +17,7 @@ function current(s: ReturnType<typeof capture>) {
     && (!sessions.isSessionCurrent || sessions.isSessionCurrent(s.central))
 }
 
-export type UploadOutcome = 'ok' | 'dup' | 'failed' | 'not attempted'
+export type UploadOutcome = 'ok' | 'dup' | 'failed' | 'cancelled' | 'not attempted'
 export interface UploadResult {
   file: File
   status: UploadOutcome
@@ -27,6 +27,7 @@ export interface UploadBatch {
   ok: number
   dup: number
   failed: number
+  cancelled: number
   notAttempted: number
   results: UploadResult[]
   collectionId: string | null
@@ -35,6 +36,8 @@ export interface UploadBatch {
 export type ImportFilter = 'active' | 'all' | 'failed'
 type ImportPage = ImportBoard & { total: number; limit: number; offset: number }
 const uploadSessions = new WeakMap<object, ReturnType<typeof capture>>()
+/** 当前批次的上传控制器：只取消客户端还在发送的文件，已经到达服务器的无法撤回。 */
+let uploadAbort: AbortController | null = null
 const requests = new WeakMap<object, { files: number; imports: number; collections: number; filesPending: number; importsPending: number }>()
 function versions(store: object) {
   if (!requests.has(store)) requests.set(store, { files: 0, imports: 0, collections: 0, filesPending: 0, importsPending: 0 })
@@ -247,6 +250,29 @@ export const useLibraryStore = defineStore('library', {
       await this.refresh()
     },
 
+    /** 批量移动/删除：服务端一次事务处理，返回逐项结果供界面汇总。 */
+    async batchFiles(
+      ids: string[],
+      action: 'move' | 'delete',
+      collectionId: string | null = null,
+    ): Promise<{ updated: string[]; failed: string[] }> {
+      const session = capture()
+      sessions.assertSession?.(session.central)
+      const result = await http.post<{ updated: string[]; failed: string[] }>(
+        '/library/files/batch',
+        { ids, action, collectionId: action === 'move' ? collectionId : null },
+      )
+      if (!current(session)) return result
+      await this.refresh()
+      return result
+    },
+
+    /** 取消排队中的后台解析（只对尚未开始的文件有效）。 */
+    async cancelIngest(id: string): Promise<void> {
+      await http.post(`/library/files/${encodeURIComponent(id)}/cancel-ingest`)
+      await this.fetchImports(true)
+    },
+
     async renameFile(id: string, title: string) {
       await http.patch(`/items/${id}`, { title })
       await this.fetchFiles(true)
@@ -266,25 +292,31 @@ export const useLibraryStore = defineStore('library', {
     async uploadFiles(files: File[], collectionId: string | null): Promise<UploadBatch> {
       if (this.uploading) throw new Error('已有上传批次进行中，请稍后重试')
       const session = capture()
-      const batch: UploadBatch = { ok: 0, dup: 0, failed: 0, notAttempted: files.length,
+      const batch: UploadBatch = { ok: 0, dup: 0, failed: 0, cancelled: 0, notAttempted: files.length,
         collectionId, results: files.map(file => ({ file, status: 'not attempted', message: '尚未尝试' })) }
+      const controller = new AbortController()
+      uploadAbort = controller
       this.uploading = true
       uploadSessions.set(this, session)
       this.uploadBatch = batch
       try {
         for (const result of batch.results) {
-          if (!current(session)) break
+          if (!current(session) || controller.signal.aborted) break
           try {
             sessions.assertSession?.(session.central)
             const form = new FormData()
             form.append('file', result.file)
             if (collectionId && collectionId !== 'uncategorized') form.append('collectionId', collectionId)
-            await http.upload<{ id: string }>('/items/upload', form)
+            await http.upload<{ id: string }>('/items/upload', form, controller.signal)
             result.status = 'ok'
             result.message = '已上传，等待后台解析'
             batch.ok++
           } catch (e) {
-            if (e instanceof ApiError && e.code === 'duplicate_content') {
+            if (controller.signal.aborted) {
+              result.status = 'cancelled'
+              result.message = '已取消，未发送'
+              batch.cancelled++
+            } else if (e instanceof ApiError && e.code === 'duplicate_content') {
               result.status = 'dup'
               result.message = '内容已存在，已跳过'
               batch.dup++
@@ -299,7 +331,18 @@ export const useLibraryStore = defineStore('library', {
           if (!current(session)) break
         }
         if (batch.notAttempted) {
-          for (const r of batch.results) if (r.status === 'not attempted') r.message = '会话已变化，未发送'
+          const aborted = controller.signal.aborted
+          for (const r of batch.results) {
+            if (r.status !== 'not attempted') continue
+            if (aborted) {
+              r.status = 'cancelled'
+              r.message = '已取消，未发送'
+              batch.cancelled++
+              batch.notAttempted--
+            } else {
+              r.message = '会话已变化，未发送'
+            }
+          }
         }
         if (current(session)) {
           const refreshed = await Promise.allSettled([this.refresh(), this.fetchImports(true)])
@@ -309,8 +352,16 @@ export const useLibraryStore = defineStore('library', {
         return batch
       } finally {
         this.uploading = false
+        if (uploadAbort === controller) uploadAbort = null
         if (!current(session)) this.uploadBatch = null
       }
+    },
+
+    /** 取消本批还没发送的文件；已发出的上传无法撤回，可能仍会入库。 */
+    cancelUploads(): boolean {
+      if (!this.uploading || !uploadAbort) return false
+      uploadAbort.abort()
+      return true
     },
 
     async retryFailedUploads(): Promise<UploadBatch | undefined> {

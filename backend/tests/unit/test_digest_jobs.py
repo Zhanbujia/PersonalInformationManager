@@ -81,7 +81,12 @@ async def test_legacy_and_paginated_history(client, monkeypatch):
     listing = AsyncMock(return_value=[{"id": str(i)} for i in range(3)])
     monkeypatch.setattr(repo, "list_digests", listing)
     monkeypatch.setattr(repo, "get_digest", AsyncMock(side_effect=lambda _, id: {"id": id}))
-    monkeypatch.setattr(digests, "_to_out", lambda row: row)
+    # 列表现在会补「采纳状态 + 证据标题」，这里只关心分页包装，直接返回空。
+    monkeypatch.setattr(repo, "action_states", AsyncMock(return_value={}))
+    monkeypatch.setattr(repo, "digest_evidence", AsyncMock(return_value={}))
+    monkeypatch.setattr(
+        digests, "_to_out", lambda row, states=None, evidence=None: row
+    )
     page = await c.get("/digests?paginated=true&limit=2&offset=4")
     assert page.json() == {"items": [{"id": "0"}, {"id": "1"}], "hasMore": True,
                            "offset": 4, "limit": 2}

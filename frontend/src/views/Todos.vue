@@ -1,22 +1,57 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import AppIcon from '@/components/AppIcon.vue'
+import { useItemsStore } from '@/stores/items'
 import { captureTodosSession, isTodosSessionCurrent, useTodosStore } from '@/stores/todos'
+import type { Todo } from '@/types'
 
 const store = useTodosStore()
+const items = useItemsStore()
+const router = useRouter()
 const text = ref('')
 const due = ref('')
 
 const composing = ref(false)
 const draftVersion = ref(0)
+const view = ref<'open' | 'done'>('open')
+const menuId = ref<string | null>(null)
+const editingId = ref<string | null>(null)
+const editText = ref('')
+const editDue = ref('')
+const editPriority = ref(2)
+const editComposing = ref(false)
+const sourceBusy = ref('')
+
 const pageNo = computed(() => Math.floor(store.offset / store.pageSize) + 1)
 const pageCount = computed(() => Math.max(1, Math.ceil(store.total / store.pageSize)))
+const completedPageNo = computed(() =>
+  Math.floor(store.completedOffset / store.completedPageSize) + 1,
+)
+const completedPageCount = computed(() =>
+  Math.max(1, Math.ceil(store.completedTotal / store.completedPageSize)),
+)
 
 function load(offset = store.offset) {
   void store.fetch(offset).catch(() => void 0)
 }
-onMounted(() => load(0))
+function loadCompleted(offset = 0) {
+  void store.fetchCompleted(offset)
+}
+onMounted(() => {
+  load(0)
+  // 让「已完成」页签一开始就有真实数量，而不是等切换后才加载
+  loadCompleted(0)
+})
+
+function switchView(next: 'open' | 'done') {
+  if (view.value === next) return
+  view.value = next
+  menuId.value = null
+  editingId.value = null
+  if (next === 'done' && !store.completed.length) loadCompleted(0)
+}
 
 function onKeydown(event: KeyboardEvent) {
   if (event.key !== 'Enter' || event.isComposing || composing.value || event.keyCode === 229) return
@@ -41,23 +76,113 @@ async function add() {
   }
 }
 
-async function toggle(id: string) {
-  const todo = store.groups.flatMap((g) => g.todos).find((t) => t.id === id)
-  const found = todo ?? store.open.find((t) => t.id === id)
-  if (!found) return
-  if (store.busy[id]) return
+function findTodo(id: string): Todo | undefined {
+  return (
+    store.groups.flatMap((g) => g.todos).find((t) => t.id === id) ??
+    store.open.find((t) => t.id === id) ??
+    store.today.find((t) => t.id === id) ??
+    store.completed.find((t) => t.id === id)
+  )
+}
+
+async function toggle(todo: Todo) {
+  if (store.busy[todo.id]) return
   const session = captureTodosSession()
   try {
-    await store.toggle(found)
+    await store.toggle(todo)
+    if (isTodosSessionCurrent(session) && todo.status === 'open') ElMessage.success('已完成')
   } catch (err) {
     if (isTodosSessionCurrent(session)) ElMessage.error((err as Error).message)
   }
 }
 
+function openMenu(todo: Todo) {
+  menuId.value = menuId.value === todo.id ? null : todo.id
+  editingId.value = null
+}
+
+function beginEdit(todo: Todo) {
+  menuId.value = null
+  editingId.value = todo.id
+  editText.value = todo.text
+  editDue.value = todo.dueDate || ''
+  editPriority.value = todo.priority
+}
+
+function cancelEdit() {
+  editingId.value = null
+}
+
+async function saveEdit(todo: Todo) {
+  const value = editText.value.trim()
+  if (!value) return ElMessage.warning('内容不能为空')
+  const session = captureTodosSession()
+  try {
+    await store.update(todo, {
+      text: value,
+      dueDate: editDue.value || null,
+      priority: editPriority.value,
+    })
+    if (!isTodosSessionCurrent(session)) return
+    editingId.value = null
+    ElMessage.success('已保存')
+  } catch (err) {
+    if (isTodosSessionCurrent(session)) ElMessage.error((err as Error).message)
+  }
+}
+
+function dayOffset(days: number): string {
+  const d = new Date()
+  d.setDate(d.getDate() + days)
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+async function defer(todo: Todo, days: number) {
+  menuId.value = null
+  const session = captureTodosSession()
+  try {
+    await store.update(todo, { dueDate: dayOffset(days) })
+    if (!isTodosSessionCurrent(session)) return
+    ElMessage.success(days === 1 ? '已顺延到明天' : '已顺延一周')
+  } catch (err) {
+    if (isTodosSessionCurrent(session)) ElMessage.error((err as Error).message)
+  }
+}
+
+async function clearDue(todo: Todo) {
+  menuId.value = null
+  const session = captureTodosSession()
+  try {
+    await store.update(todo, { dueDate: null })
+    if (isTodosSessionCurrent(session)) ElMessage.success('已清除截止日期')
+  } catch (err) {
+    if (isTodosSessionCurrent(session)) ElMessage.error((err as Error).message)
+  }
+}
+
+/** 待办只存来源 id，类型要回查记录：文件进资料库，文字进备忘录。 */
+async function openSource(todo: Todo) {
+  const id = todo.sourceItemId
+  if (!id) return
+  menuId.value = null
+  sourceBusy.value = todo.id
+  try {
+    const item = await items.get(id)
+    await router.push(
+      item.kind === 'file'
+        ? { name: 'library', query: { open: id } }
+        : { name: 'inbox', query: { focus: id } },
+    )
+  } catch (err) {
+    ElMessage.error(`来源记录打不开：${(err as Error).message}`)
+  } finally {
+    sourceBusy.value = ''
+  }
+}
+
 function overdue(d?: string | null) {
   if (!d) return false
-  const today = new Date().toISOString().slice(0, 10)
-  return d < today
+  return d < dayOffset(0)
 }
 </script>
 
@@ -81,51 +206,181 @@ function overdue(d?: string | null) {
       <button class="btn primary" :disabled="!text.trim() || store.saving || composing" :aria-busy="store.saving" @click="add">{{ store.saving ? '添加中…' : '添加' }}</button>
     </div>
 
-    <div v-if="store.refreshError || store.error" class="card card-pad" role="alert">
+    <div class="card tabs" role="tablist" aria-label="待办视图">
+      <button class="tab" :class="{ on: view === 'open' }" role="tab" :aria-selected="view === 'open'" @click="switchView('open')">
+        进行中 <span class="count tabular">{{ store.total }}</span>
+      </button>
+      <button class="tab" :class="{ on: view === 'done' }" role="tab" :aria-selected="view === 'done'" @click="switchView('done')">
+        已完成 <span class="count tabular">{{ store.completedTotal }}</span>
+      </button>
+    </div>
+
+    <div v-if="view === 'open' && (store.refreshError || store.error)" class="card card-pad" role="alert">
       {{ store.refreshError || store.error }}
       <button class="btn sm" :disabled="store.loading" @click="load()">重新加载</button>
     </div>
-    <div class="card pager-bar">
-      <span class="tiny muted tabular">共 {{ store.total }} 条 · 第 {{ pageNo }} / {{ pageCount }} 页</span>
-      <div class="pager-actions">
-        <button class="btn sm" :disabled="store.loading || store.offset === 0" @click="load(Math.max(0, store.offset - store.pageSize))">上一页</button>
-        <button class="btn sm" :disabled="store.loading || !store.hasMore" @click="load(store.offset + store.pageSize)">下一页</button>
-      </div>
-    </div>
 
-    <div v-if="store.loading && !store.groups.length" class="card card-pad">
-      <div class="skeleton" style="width: 40%; margin-bottom: 12px" />
-      <div class="skeleton" style="width: 70%" />
-    </div>
-
-    <div v-for="g in store.groups" :key="g.bucket" class="group card">
-      <div class="group-head">
-        <h2>{{ g.label }}</h2>
-        <span v-if="g.todos.length" class="count tabular">{{ g.todos.length }}</span>
+    <template v-if="view === 'open'">
+      <div class="card pager-bar">
+        <span class="tiny muted tabular">共 {{ store.total }} 条 · 第 {{ pageNo }} / {{ pageCount }} 页</span>
+        <div class="pager-actions">
+          <button class="btn sm" :disabled="store.loading || store.offset === 0" @click="load(Math.max(0, store.offset - store.pageSize))">上一页</button>
+          <button class="btn sm" :disabled="store.loading || !store.hasMore" @click="load(store.offset + store.pageSize)">下一页</button>
+        </div>
       </div>
 
-      <div v-if="!g.todos.length" class="group-empty tiny muted">这里空着。</div>
+      <div v-if="store.loading && !store.groups.length" class="card card-pad">
+        <div class="skeleton" style="width: 40%; margin-bottom: 12px" />
+        <div class="skeleton" style="width: 70%" />
+      </div>
 
-      <ul v-else class="list">
-        <li v-for="t in g.todos" :key="t.id" class="row">
-          <button class="check" :disabled="store.busy[t.id]" :aria-busy="!!store.busy[t.id]" :aria-label="store.busy[t.id] ? '正在完成' : `标记完成：${t.text}`" @click="toggle(t.id)">
-            <span v-if="store.busy[t.id]">…</span>
-            <AppIcon v-else name="check" :size="11" :stroke="2.2" />
-          </button>
-          <span class="text">{{ t.text }}<span v-if="store.errors[t.id]" role="alert"> · {{ store.errors[t.id] }}</span></span>
-          <span v-if="t.dueDate" class="due-chip" :class="{ late: overdue(t.dueDate) }">
-            {{ t.dueDate }}
-          </span>
-          <span class="pri tiny muted tabular">P{{ t.priority }}</span>
-        </li>
-      </ul>
-    </div>
+      <div v-for="g in store.groups" :key="g.bucket" class="group card">
+        <div class="group-head">
+          <h2>{{ g.label }}</h2>
+          <span v-if="g.todos.length" class="count tabular">{{ g.todos.length }}</span>
+        </div>
+
+        <div v-if="!g.todos.length" class="group-empty tiny muted">这里空着。</div>
+
+        <ul v-else class="list">
+          <li v-for="t in g.todos" :key="t.id" class="row" :class="{ expanded: menuId === t.id || editingId === t.id }">
+            <button class="check" :disabled="store.busy[t.id]" :aria-busy="!!store.busy[t.id]" :aria-label="store.busy[t.id] ? '正在完成' : `标记完成：${t.text}`" @click="toggle(t)">
+              <span v-if="store.busy[t.id]">…</span>
+              <AppIcon v-else name="check" :size="11" :stroke="2.2" />
+            </button>
+
+            <div class="body">
+              <template v-if="editingId === t.id">
+                <input
+                  v-model="editText"
+                  class="edit-text"
+                  aria-label="编辑待办内容"
+                  @compositionstart="editComposing = true"
+                  @compositionend="editComposing = false"
+                  @keydown.enter.exact.prevent="!editComposing && saveEdit(t)"
+                  @keydown.esc.prevent="cancelEdit"
+                />
+                <div class="edit-row">
+                  <input v-model="editDue" type="date" class="edit-due" aria-label="截止日期" />
+                  <select v-model.number="editPriority" class="edit-pri" aria-label="优先级">
+                    <option :value="1">重要</option>
+                    <option :value="2">一般</option>
+                    <option :value="3">稍后</option>
+                  </select>
+                </div>
+                <div class="edit-actions">
+                  <button class="btn sm primary" :disabled="store.busy[t.id]" @click="saveEdit(t)">保存</button>
+                  <button class="btn sm" @click="cancelEdit">取消</button>
+                </div>
+              </template>
+
+              <template v-else>
+                <span class="text">{{ t.text }}<span v-if="store.errors[t.id]" class="row-error" role="alert"> · {{ store.errors[t.id] }}</span></span>
+                <span class="meta">
+                  <span v-if="t.dueDate" class="due-chip" :class="{ late: overdue(t.dueDate) }">{{ t.dueDate }}</span>
+                  <span v-if="t.sourceItemId" class="source-chip"><AppIcon name="link" :size="11" /> 有来源</span>
+                  <span class="pri tiny muted tabular">P{{ t.priority }}</span>
+                </span>
+              </template>
+            </div>
+
+            <button class="row-menu" :aria-expanded="menuId === t.id" :aria-label="`更多操作：${t.text}`" @click="openMenu(t)">⋯</button>
+
+            <div v-if="menuId === t.id" class="row-actions">
+              <button @click="beginEdit(t)">编辑</button>
+              <button @click="defer(t, 1)">明天</button>
+              <button @click="defer(t, 7)">下周</button>
+              <button v-if="t.dueDate" @click="clearDue(t)">清除日期</button>
+              <button v-if="t.sourceItemId" :disabled="sourceBusy === t.id" @click="openSource(t)">
+                {{ sourceBusy === t.id ? '打开中…' : '查看来源' }}
+              </button>
+            </div>
+          </li>
+        </ul>
+      </div>
+    </template>
+
+    <template v-else>
+      <div v-if="store.completedError" class="card card-pad" role="alert">
+        {{ store.completedError }}
+        <button class="btn sm" @click="loadCompleted(store.completedOffset)">重新加载</button>
+      </div>
+
+      <div class="card pager-bar">
+        <span class="tiny muted tabular">已完成 {{ store.completedTotal }} 条 · 第 {{ completedPageNo }} / {{ completedPageCount }} 页</span>
+        <div class="pager-actions">
+          <button class="btn sm" :disabled="store.completedLoading || store.completedOffset === 0" @click="loadCompleted(Math.max(0, store.completedOffset - store.completedPageSize))">上一页</button>
+          <button class="btn sm" :disabled="store.completedLoading || store.completedOffset + store.completedPageSize >= store.completedTotal" @click="loadCompleted(store.completedOffset + store.completedPageSize)">下一页</button>
+        </div>
+      </div>
+
+      <div v-if="store.completedLoading && !store.completed.length" class="card card-pad">
+        <div class="skeleton" style="width: 55%" />
+      </div>
+
+      <div v-else-if="!store.completed.length" class="card card-pad empty small">
+        <AppIcon name="check" :size="22" />
+        <span>还没有已完成的待办。完成后可以在这里撤销或回看。</span>
+      </div>
+
+      <div v-else class="group card">
+        <ul class="list">
+          <li v-for="t in store.completed" :key="t.id" class="row done-row">
+            <button class="check checked" :disabled="store.busy[t.id]" :aria-label="`撤销完成：${t.text}`" @click="toggle(t)">
+              <AppIcon name="check" :size="13" :stroke="2.4" />
+            </button>
+            <div class="body">
+              <span class="text done-text">{{ t.text }}</span>
+              <span class="meta">
+                <span class="tiny muted">{{ t.doneAt ? new Date(t.doneAt).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '已完成' }}</span>
+                <span v-if="t.sourceItemId" class="source-chip"><AppIcon name="link" :size="11" /> 有来源</span>
+              </span>
+            </div>
+            <button class="btn sm undo" :disabled="store.busy[t.id]" @click="toggle(t)">撤销</button>
+          </li>
+        </ul>
+      </div>
+    </template>
   </div>
 </template>
 
 <style scoped>
 .todos {
   max-width: 820px;
+}
+.tabs {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  margin-bottom: 12px;
+}
+.tab {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 40px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13.5px;
+  cursor: pointer;
+}
+.tab.on {
+  background: var(--surface);
+  color: var(--ink);
+  font-weight: 600;
+  box-shadow: var(--shadow);
+}
+.tab .count {
+  background: var(--surface-2);
+  color: var(--muted);
+  border-radius: 20px;
+  padding: 0 7px;
+  font-size: 11px;
 }
 .pager-bar {
   display: flex;
@@ -140,19 +395,11 @@ function overdue(d?: string | null) {
   display: flex;
   gap: 8px;
 }
-@media (max-width: 520px) {
-  .pager-bar {
-    justify-content: center;
-  }
-  .pager-actions .btn {
-    flex: 1;
-  }
-}
 .add {
   display: flex;
   gap: 10px;
   align-items: center;
-  margin-bottom: 16px;
+  margin-bottom: 12px;
   padding: 10px 12px;
 }
 .add-ico {
@@ -209,15 +456,19 @@ function overdue(d?: string | null) {
   gap: 10px;
   padding: 10px 16px;
   border-top: 1px solid var(--line);
+  flex-wrap: wrap;
   transition: background 0.12s;
 }
 .row:hover {
   background: var(--surface-2);
 }
+.row.expanded {
+  background: var(--surface-2);
+}
 .check {
-  width: 18px;
-  height: 18px;
-  border-radius: 6px;
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
   border: 1.5px solid var(--line-2);
   background: transparent;
   color: transparent;
@@ -226,19 +477,41 @@ function overdue(d?: string | null) {
   flex-shrink: 0;
   transition: all 0.12s;
 }
+.check.checked {
+  border-color: var(--green);
+  background: var(--green);
+  color: #fff;
+}
 .check:disabled {
   color: var(--muted);
   cursor: wait;
 }
-.check:hover {
+.check:hover:not(.checked) {
   border-color: var(--green);
   color: var(--green);
   background: var(--green-soft);
 }
-.text {
+.body {
   flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.text {
   font-size: 13.5px;
   line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.done-text {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+.meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 .due-chip {
   font-size: 11px;
@@ -252,9 +525,90 @@ function overdue(d?: string | null) {
   color: var(--danger);
   background: var(--danger-soft);
 }
+.source-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 11px;
+  color: var(--muted);
+}
 .pri {
   width: 22px;
   text-align: right;
+}
+.row-error {
+  color: var(--danger);
+}
+.row-menu {
+  flex-shrink: 0;
+  width: 36px;
+  height: 36px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+.row-menu:hover {
+  background: var(--surface);
+  color: var(--ink);
+}
+.row-actions {
+  flex-basis: 100%;
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 8px 0 2px 0;
+}
+.row-actions button {
+  min-height: 36px;
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface);
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.row-actions button:hover:not(:disabled) {
+  border-color: var(--green);
+  color: var(--green);
+}
+.edit-text {
+  width: 100%;
+  font-size: 13.5px;
+  padding: 7px 9px;
+}
+.edit-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.edit-due,
+.edit-pri {
+  min-height: 36px;
+  padding: 4px 8px;
+  font-size: 13px;
+}
+.edit-actions {
+  display: flex;
+  gap: 8px;
+}
+.undo {
+  flex-shrink: 0;
+}
+.done-row {
+  align-items: flex-start;
+}
+.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  text-align: center;
 }
 
 /* 日期控件原生占位是 dd/mm/yyyy，空值时用中文提示盖住，选中后恢复正常显示 */
@@ -286,7 +640,6 @@ function overdue(d?: string | null) {
     grid-template-columns: minmax(0, 1fr) auto;
     gap: 8px;
     padding: 12px;
-    margin-bottom: 12px;
   }
   .add-ico {
     display: none;
@@ -310,24 +663,26 @@ function overdue(d?: string | null) {
     background: var(--surface);
     color: var(--ink);
   }
+  .tab {
+    min-height: 44px;
+    font-size: 14px;
+  }
   .group {
     margin-bottom: 12px;
   }
   .row {
     display: grid;
-    grid-template-columns: 44px minmax(0, 1fr) auto;
-    gap: 4px 8px;
-    padding: 10px 12px;
-    align-items: start;
+    grid-template-columns: 44px minmax(0, 1fr) 44px;
+    gap: 2px 8px;
+    padding: 8px 10px;
   }
-  /* 44px 是触控热区；视觉上的勾选框仍保持 22px，避免一大块空方框压住列表 */
+  /* 44px 热区里画 24px 视觉勾选框，避免大空框压住列表 */
   .check {
     grid-column: 1;
-    grid-row: 1 / span 2;
+    grid-row: 1;
     position: relative;
     width: 44px;
     height: 44px;
-    padding: 0;
     border: 0;
     border-radius: 10px;
     background: transparent;
@@ -337,36 +692,64 @@ function overdue(d?: string | null) {
     position: absolute;
     left: 50%;
     top: 50%;
-    width: 22px;
-    height: 22px;
+    width: 24px;
+    height: 24px;
     transform: translate(-50%, -50%);
     border: 1.5px solid var(--line-2);
     border-radius: 7px;
     background: transparent;
   }
-  .check:hover::before {
+  .check.checked::before {
+    background: var(--green);
     border-color: var(--green);
-    background: var(--green-soft);
+  }
+  .check.checked {
+    width: 44px;
+    height: 44px;
+    background: transparent;
+    color: #fff;
+  }
+  .body {
+    grid-column: 2;
+    padding-top: 2px;
   }
   .text {
-    grid-column: 2;
-    min-width: 0;
-    padding-top: 2px;
-    font-size: 14px;
-    overflow-wrap: anywhere;
-    white-space: pre-wrap;
+    font-size: 14.5px;
   }
-  .due-chip {
-    grid-column: 2;
-    grid-row: 2;
-    justify-self: start;
-    max-width: 100%;
-    overflow-wrap: anywhere;
-  }
-  .pri {
+  .row-menu {
     grid-column: 3;
-    grid-row: 1;
-    padding-top: 4px;
+    width: 44px;
+    height: 44px;
+    font-size: 20px;
+  }
+  .row-actions {
+    grid-column: 2 / -1;
+    gap: 8px;
+  }
+  .row-actions button {
+    flex: 1 1 auto;
+    min-height: 44px;
+    font-size: 13.5px;
+  }
+  .edit-text {
+    min-height: 44px;
+    font-size: 16px;
+  }
+  .edit-due,
+  .edit-pri {
+    min-height: 44px;
+    font-size: 16px;
+  }
+  .edit-actions .btn {
+    flex: 1;
+    min-height: 44px;
+  }
+  .undo {
+    grid-column: 3;
+    min-height: 44px;
+  }
+  .done-row {
+    align-items: center;
   }
 }
 </style>

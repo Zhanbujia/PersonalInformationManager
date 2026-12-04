@@ -8,8 +8,16 @@ function setup() {
   const source = fs.readFileSync(__dirname + '/Todos.vue', 'utf8').split('<script setup lang="ts">')[1].split('</script>')[0]
     .replace(/^import .*$/gm, '')
   const messages = []
-  const store = { saving: false, create: async () => {}, fetch: async () => {} }
-  const context = { ref, onMounted() {}, useTodosStore: () => store, captureTodosSession: () => 'A', isTodosSessionCurrent: () => true, ElMessage: { error: m => messages.push(m) } }
+  const store = { saving: false, create: async () => {}, fetch: async () => {}, groups: [], open: [], today: [], completed: [], busy: {}, errors: {} }
+  const context = {
+    ref, onMounted() {},
+    computed: (fn) => ({ get value() { return fn() } }),
+    useRouter: () => ({ push: async () => {} }),
+    useItemsStore: () => ({ get: async () => ({}) }),
+    useTodosStore: () => store,
+    captureTodosSession: () => 'A', isTodosSessionCurrent: () => true,
+    ElMessage: { error: m => messages.push(m), success: () => {}, warning: () => {} },
+  }
   vm.createContext(context)
   vm.runInContext(transformSync(source + '\nglobalThis.actions = { add, onKeydown, text, due, composing, draftVersion }', { loader: 'ts', format: 'cjs' }).code, context)
   return { ...context.actions, store, messages }

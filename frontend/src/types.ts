@@ -269,6 +269,23 @@ export interface ActionItem {
   evidenceItemIds: string[]
 }
 
+export interface DigestActionState {
+  index: number
+  todoId: string
+  adoptedAt?: string | null
+  /** null 表示关联待办已被删除 */
+  todoStatus?: Todo['status'] | null
+  todoText?: string | null
+}
+
+export interface DigestEvidence {
+  itemId: string
+  title: string
+  kind?: string | null
+  quote?: string | null
+  missing?: boolean
+}
+
 export interface Digest {
   id: string
   kind: string
@@ -277,6 +294,8 @@ export interface Digest {
   contentMd: string
   stats: Record<string, any>
   actionItems: ActionItem[]
+  adoptedActions?: DigestActionState[]
+  evidence?: DigestEvidence[]
   stale: boolean
   model?: string | null
   createdAt: string

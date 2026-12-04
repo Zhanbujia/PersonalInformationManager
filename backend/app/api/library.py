@@ -7,16 +7,16 @@
 from __future__ import annotations
 
 import statistics
-from datetime import datetime, timezone
-from uuid import UUID
+from datetime import UTC, datetime, timezone
 from typing import Literal
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import Field
 
 from app.agents.consolidate import ConsolidateContext, consolidate_collection
-from app.api.deps import AuthUser, current_user, get_db, get_models
-from app.errors import DuplicateContent, InvalidInput, NotFound
+from app.api.deps import AuthUser, current_user, get_db, get_models, get_worker_db
+from app.errors import AppError, DuplicateContent, InvalidInput, NotFound
 from app.infra.db import Database
 from app.infra.llm import Models
 from app.repo import library as library_repo
@@ -183,7 +183,7 @@ async def list_imports(
         history = await library_repo.recent_ingest_history(conn)
 
     status_filter = status
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     items: list[dict] = []
 
     for r in rows:
@@ -421,3 +421,66 @@ async def move_file(
     if not ok:
         raise NotFound("文件不存在")
     return {"ok": True}
+
+
+class BatchFilesIn(ApiModel):
+    ids: list[UUID] = Field(min_length=1, max_length=200)
+    action: Literal["move", "delete"]
+    collection_id: UUID | None = None
+
+
+@router.post("/files/batch")
+async def batch_files(
+    body: BatchFilesIn,
+    auth: AuthUser = Depends(current_user),
+    db: Database = Depends(get_db),
+) -> dict:
+    """批量移动或删除文件。
+
+    逐项执行但只在一次事务里提交；返回真正生效的 id，
+    前端据此显示「成功 N / 失败 M」，而不是笼统报一句成功。
+    """
+    async with db.tx(auth.id) as conn:
+        if body.action == "move":
+            if body.collection_id is not None:
+                cur = await conn.execute(
+                    "select 1 from collections where id = %s", (str(body.collection_id),)
+                )
+                if not await cur.fetchone():
+                    raise InvalidInput("文件夹不存在")
+            done = await library_repo.batch_move_files(conn, body.ids, body.collection_id)
+        else:
+            done = await library_repo.batch_delete_files(conn, body.ids)
+    done_set = {str(i) for i in done}
+    return {
+        "updated": [str(i) for i in done],
+        "failed": [str(i) for i in body.ids if str(i) not in done_set],
+    }
+
+
+class IngestConflict(AppError):
+    status_code = 409
+    code = "ingest_running"
+
+
+@router.post("/files/{item_id}/cancel-ingest")
+async def cancel_ingest(
+    item_id: UUID,
+    auth: AuthUser = Depends(current_user),
+    db: Database = Depends(get_db),
+    worker_db: Database = Depends(get_worker_db),
+) -> dict:
+    """取消还没开始的解析任务。
+
+    与「取消上传」是两件事：上传取消在客户端生效；这里取消的是已经入库、
+    正在队列里等 worker 的文件。已经开始处理的文件不打断。
+    """
+    async with worker_db.system_tx() as conn:
+        state = await library_repo.cancel_queued_ingest(conn, item_id, auth.id)
+    if state == "none":
+        raise NotFound("没有排队中的解析任务")
+    if state == "running":
+        raise IngestConflict("解析已经开始，无法取消，请等待完成")
+    async with db.tx(auth.id) as conn:
+        await library_repo.mark_ingest_cancelled(conn, item_id)
+    return {"status": "cancelled"}

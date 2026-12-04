@@ -20,6 +20,7 @@ function setup() {
     packages: 'external', platform: 'node', format: 'cjs', write: false }).outputFiles[0].text
   const mod = { exports: {} }
   vm.runInNewContext(code, { module: mod, exports: mod.exports, client, URLSearchParams,
+    AbortController,
     FormData: class { append() {} }, require: createRequire(path.join(__dirname, '../../package.json')) })
   return { store: mod.exports.useLibraryStore(), client, switchSession: () => { token = 'B' } }
 }

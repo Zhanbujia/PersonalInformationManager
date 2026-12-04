@@ -289,6 +289,9 @@ class DigestOut(ApiModel):
     content_md: str
     stats: dict[str, Any]
     action_items: list[ActionItemOut]
+    # 建议与待办的对应关系（含待办当前状态），以及证据记录标题
+    adopted_actions: list[dict[str, Any]] = Field(default_factory=list)
+    evidence: list[dict[str, Any]] = Field(default_factory=list)
     stale: bool
     model: str | None
     created_at: datetime
