@@ -669,11 +669,51 @@ function onDrop(e: DragEvent) {
 
 function reportUpload(batch: UploadBatch) {
   if (!store.uploadBatch) return
-  const message = `上传完成：成功 ${batch.ok}，重复 ${batch.dup}，失败 ${batch.failed}，未尝试 ${batch.notAttempted}`
-  if (batch.failed || batch.notAttempted) ElMessage.warning(message)
+  const parts = [
+    batch.ok ? `成功 ${batch.ok}` : '',
+    batch.dup ? `重复 ${batch.dup}` : '',
+    batch.failed ? `失败 ${batch.failed}` : '',
+    batch.cancelled ? `已取消 ${batch.cancelled}` : '',
+    batch.notAttempted ? `未发送 ${batch.notAttempted}` : '',
+  ].filter(Boolean)
+  const message = parts.length ? `上传结束：${parts.join('，')}` : '上传结束'
+  if (batch.failed || batch.cancelled) ElMessage.warning(message)
   else ElMessage.success(message)
   if (batch.refreshError) ElMessage.warning(batch.refreshError)
   if (batch.ok) store.importPanelOpen = true
+}
+
+const batchOpen = ref(false)
+/** 只有需要用户注意（失败/取消/进行中）时才占用一行；纯成功或纯重复只用 toast。 */
+const showBatchStrip = computed(() => {
+  const b = store.uploadBatch
+  if (!b) return false
+  return store.uploading || b.failed > 0 || b.cancelled > 0 || b.notAttempted > 0
+})
+const batchSummary = computed(() => {
+  const b = store.uploadBatch
+  if (!b) return ''
+  const total = b.results.length
+  const parts = [
+    b.ok ? `成功 ${b.ok}` : '',
+    b.dup ? `重复 ${b.dup}` : '',
+    b.failed ? `失败 ${b.failed}` : '',
+    b.cancelled ? `已取消 ${b.cancelled}` : '',
+  ].filter(Boolean)
+  return `本批 ${total} 个文件${parts.length ? `：${parts.join(' · ')}` : ''}`
+})
+
+const STATUS_TEXT: Record<string, string> = {
+  ok: '成功',
+  dup: '重复',
+  failed: '失败',
+  cancelled: '已取消',
+  'not attempted': '未发送',
+}
+
+function dismissBatch() {
+  store.clearUploadBatch()
+  batchOpen.value = false
 }
 
 async function doUpload(files: File[]) {
@@ -1542,21 +1582,14 @@ function cancelUploads() {
         </div>
       </div>
 
-      <section v-if="store.uploadBatch" class="card" aria-label="本批上传结果" aria-live="polite">
-        <p>本批上传：成功 {{ store.uploadBatch.ok }}，重复 {{ store.uploadBatch.dup }}，失败 {{ store.uploadBatch.failed }}，取消 {{ store.uploadBatch.cancelled }}，未尝试 {{ store.uploadBatch.notAttempted }}</p>
-        <p v-if="store.uploadBatch.refreshError" role="status">{{ store.uploadBatch.refreshError }}</p>
+      <section v-if="showBatchStrip" class="batch-strip" :class="{ bad: !!store.uploadBatch?.failed }" role="status">
+        <AppIcon :name="store.uploading ? 'upload' : 'check'" :size="14" />
+        <span class="batch-text">{{ store.uploading ? '正在上传…' : batchSummary }}</span>
         <div class="batch-actions">
-          <button v-if="store.uploading" class="btn sm danger" @click="cancelUploads">取消剩余上传</button>
-          <button v-if="store.uploadBatch.failed" class="btn sm" :disabled="store.uploading" @click="retryFailedUploads">仅重试失败文件（{{ store.uploadBatch.failed }}）</button>
+          <button v-if="store.uploading" class="link danger" @click="cancelUploads">取消剩余</button>
+          <button v-else class="link" @click="batchOpen = true">详情</button>
+          <button v-if="!store.uploading" class="link" aria-label="关闭本批结果" @click="dismissBatch">×</button>
         </div>
-        <details>
-          <summary>逐文件结果</summary>
-          <ul>
-            <li v-for="(result, index) in store.uploadBatch.results" :key="index">
-              {{ result.file.name }} · {{ { ok: '成功', dup: '重复', failed: '失败', cancelled: '已取消', 'not attempted': '未尝试' }[result.status] }} · {{ result.message }}
-            </li>
-          </ul>
-        </details>
       </section>
 
       <div v-if="store.q || store.ext" class="filter-context" role="status">
@@ -2144,6 +2177,29 @@ function cancelUploads() {
           </div>
         </div>
     </Teleport>
+
+    <el-dialog v-model="batchOpen" title="本批上传结果" width="min(520px, calc(100% - 24px))">
+      <p class="small muted" style="margin-top: 0">{{ batchSummary }}</p>
+      <p v-if="store.uploadBatch?.refreshError" class="small batch-warn">{{ store.uploadBatch.refreshError }}</p>
+      <ul class="batch-list">
+        <li v-for="(r, i) in store.uploadBatch?.results || []" :key="i">
+          <span class="batch-name" :title="r.file.name">{{ r.file.name }}</span>
+          <span class="batch-chip" :class="r.status">{{ STATUS_TEXT[r.status] || r.status }}</span>
+          <span class="batch-msg">{{ r.message }}</span>
+        </li>
+      </ul>
+      <template #footer>
+        <button
+          v-if="store.uploadBatch?.failed"
+          class="btn sm"
+          :disabled="store.uploading"
+          @click="retryFailedUploads().then(() => { batchOpen = false })"
+        >
+          仅重试失败文件（{{ store.uploadBatch?.failed }}）
+        </button>
+        <button class="btn sm primary" @click="batchOpen = false">知道了</button>
+      </template>
+    </el-dialog>
 
     <el-dialog v-model="batchMoveOpen" title="移动所选文件" width="min(460px, calc(100% - 24px))" :close-on-press-escape="true">
       <p class="small muted" style="margin-top: 0">已选 {{ selectedIds.size }} 个文件，移动后可随时再调整。</p>
@@ -3300,12 +3356,40 @@ function cancelUploads() {
   .folder-name {
     display: none;
   }
+  /* 手机上工具栏排成两行：搜索独占一行，类型 + 上传 + 选择同一行，
+     不因为多一个按钮就把上传挤到下一行去。 */
+  .lib-toolbar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: 8px;
+  }
+  .lib-toolbar .search-inline {
+    grid-column: 1 / -1;
+  }
   .lib-toolbar select {
-    flex: 1;
+    grid-column: 1;
     min-width: 0;
+    flex: none;
   }
   .lib-toolbar .btn.primary {
-    flex-shrink: 0;
+    grid-column: 2;
+    padding-inline: 12px;
+  }
+  .lib-toolbar .pick-toggle {
+    grid-column: 3;
+    min-height: 44px;
+    padding-inline: 10px;
+  }
+  .batch-strip {
+    flex-wrap: wrap;
+    padding: 8px 10px;
+  }
+  .batch-strip .link {
+    min-height: 40px;
+    padding: 8px 10px;
+  }
+  .batch-text {
+    white-space: normal;
   }
   /* 触屏没有拖拽上传，这条提示只是白占高度 */
   .dropzone {
@@ -3746,6 +3830,99 @@ function cancelUploads() {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+/* 上传结果只占一行状态条；明细进弹窗，避免在文件列表上方堆一大块 */
+.batch-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  padding: 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: 12.5px;
+}
+.batch-strip.bad {
+  border-color: var(--danger-soft);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.batch-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.batch-strip .link {
+  flex-shrink: 0;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--green);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.batch-strip .link:hover {
+  background: var(--surface-2);
+}
+.batch-strip .link.danger {
+  color: var(--danger);
+}
+.batch-warn {
+  color: var(--warn);
+}
+.batch-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 50vh;
+  overflow: auto;
+}
+.batch-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface-2);
+}
+.batch-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  color: var(--ink);
+}
+.batch-chip {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.batch-chip.ok {
+  color: var(--green);
+  background: var(--green-soft);
+}
+.batch-chip.failed {
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+.batch-msg {
+  grid-column: 1 / -1;
+  color: var(--muted);
+  font-size: 12px;
 }
 .move-list {
   display: flex;

@@ -364,6 +364,11 @@ export const useLibraryStore = defineStore('library', {
       return true
     },
 
+    clearUploadBatch(): void {
+      if (this.uploading) return
+      this.uploadBatch = null
+    },
+
     async retryFailedUploads(): Promise<UploadBatch | undefined> {
       const batch = this.uploadBatch
       const session = uploadSessions.get(this)
