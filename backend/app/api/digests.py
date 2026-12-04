@@ -18,7 +18,7 @@ from app.api.deps import AuthUser, current_user, get_db, get_worker_db
 from app.errors import InvalidInput, NotFound
 from app.infra.db import Database
 from app.repo import digests as digest_repo
-from app.schemas.models import DigestCreateIn, DigestOut
+from app.schemas.models import ApiModel, DigestCreateIn, DigestOut
 
 router = APIRouter(prefix="/digests", tags=["digests"])
 
@@ -91,9 +91,41 @@ async def get_digest(
 ) -> dict:
     async with db.tx(auth.id) as conn:
         row = await digest_repo.get_digest(conn, digest_id)
-    if not row:
-        raise NotFound("总结不存在")
-    return _to_out(row)
+        if not row:
+            raise NotFound("总结不存在")
+        states = await digest_repo.action_states(conn, [row])
+        evidence = await digest_repo.digest_evidence(conn, [row["id"]])
+    return _to_out(row, states.get(str(row["id"])), evidence.get(str(row["id"])))
+
+
+class AdoptActionIn(ApiModel):
+    todo_id: UUID
+
+
+@router.post("/{digest_id}/actions/{index}/adopt")
+async def adopt_action(
+    digest_id: UUID,
+    index: int,
+    body: AdoptActionIn,
+    auth: AuthUser = Depends(current_user),
+    db: Database = Depends(get_db),
+) -> dict:
+    """把回顾建议标记为「已加入待办」。
+
+    只记录建议与待办的对应关系；创建待办本身走 POST /todos，保持单一入口。
+    重复提交同一序号返回第一次的记录，不会产生第二个待办关联。
+    """
+    async with db.tx(auth.id) as conn:
+        cur = await conn.execute(
+            "select id, status from todos where id = %s", (str(body.todo_id),)
+        )
+        todo = await cur.fetchone()
+        if not todo:
+            raise NotFound("待办不存在")
+        state = await digest_repo.adopt_action(conn, digest_id, index, body.todo_id)
+        if state is None:
+            raise InvalidInput("回顾或建议序号不存在")
+    return {**state, "todoStatus": todo["status"]}
 
 
 @router.get("", response_model=list[DigestOut] | dict)
@@ -106,17 +138,28 @@ async def list_digests(
 ) -> list[dict] | dict:
     async with db.tx(auth.id) as conn:
         rows = await digest_repo.list_digests(conn, limit=limit + 1, offset=offset)
-        full = []
-        for r in rows[:limit]:
+        page = rows[:limit]
+        detailed = []
+        for r in page:
             item = await digest_repo.get_digest(conn, r["id"])
             if item:
-                full.append(_to_out(item))
+                detailed.append(item)
+        states = await digest_repo.action_states(conn, detailed)
+        evidence = await digest_repo.digest_evidence(conn, [d["id"] for d in detailed])
+        full = [
+            _to_out(d, states.get(str(d["id"])), evidence.get(str(d["id"])))
+            for d in detailed
+        ]
     if paginated:
         return {"items": full, "hasMore": len(rows) > limit, "offset": offset, "limit": limit}
     return full
 
 
-def _to_out(row: dict) -> dict:
+def _to_out(
+    row: dict,
+    states: list[dict] | None = None,
+    evidence: list[dict] | None = None,
+) -> dict:
     return {
         "id": row["id"],
         "kind": row["kind"],
@@ -125,6 +168,8 @@ def _to_out(row: dict) -> dict:
         "contentMd": row["content_md"],
         "stats": row["stats"] or {},
         "actionItems": row.get("action_items") or [],
+        "adoptedActions": states or [],
+        "evidence": evidence or [],
         "stale": row["stale"],
         "model": row.get("model"),
         "createdAt": row["created_at"],

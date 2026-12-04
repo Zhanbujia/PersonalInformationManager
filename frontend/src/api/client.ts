@@ -136,13 +136,14 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
 }
 
 /** multipart 上传。不要手动设 Content-Type：浏览器要自己带 boundary。 */
-export async function apiUpload<T>(path: string, form: FormData): Promise<T> {
+export async function apiUpload<T>(path: string, form: FormData, signal?: AbortSignal): Promise<T> {
   let res: Response
   try {
     res = await fetch(`${getApiBase()}${path}`, {
       method: 'POST',
       body: form,
       headers: { ...authHeaders() },
+      signal,
     })
   } catch (e) {
     throw toNetworkError(e)
@@ -241,5 +242,6 @@ export const http = {
   patch: <T>(path: string, body?: unknown) =>
     api<T>(path, { method: 'PATCH', body: JSON.stringify(body) }),
   del: <T>(path: string) => api<T>(path, { method: 'DELETE' }),
-  upload: <T>(path: string, form: FormData) => apiUpload<T>(path, form),
+  upload: <T>(path: string, form: FormData, signal?: AbortSignal) =>
+    apiUpload<T>(path, form, signal),
 }

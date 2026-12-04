@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import json
-from datetime import date
+from datetime import UTC, date, datetime, timezone
 from uuid import UUID
 
 from psycopg import AsyncConnection
@@ -236,12 +236,124 @@ async def get_digest(conn: AsyncConnection, digest_id: UUID) -> dict | None:
     cur = await conn.execute(
         """
         select id, kind, period_start, period_end, content_md, stats,
-               action_items, stale, model, created_at
+               action_items, adopted_actions, stale, model, created_at
         from digests where id = %s
         """,
         (str(digest_id),),
     )
     return await cur.fetchone()
+
+
+async def adopt_action(
+    conn: AsyncConnection, digest_id: UUID, index: int, todo_id: UUID
+) -> dict | None:
+    """记录「某条建议已加入待办」。
+
+    返回最终采纳项；摘要不存在或序号越界返回 None。
+    同一序号重复提交只保留第一次的 todo，避免同一条建议生成多个待办后
+    状态来回跳。
+    """
+    cur = await conn.execute(
+        "select action_items, adopted_actions from digests where id = %s for update",
+        (str(digest_id),),
+    )
+    row = await cur.fetchone()
+    if not row:
+        return None
+    items = row.get("action_items") or []
+    if not isinstance(items, list) or index < 0 or index >= len(items):
+        return None
+    adopted = row.get("adopted_actions") or []
+    if not isinstance(adopted, list):
+        adopted = []
+    existing = next(
+        (a for a in adopted if isinstance(a, dict) and a.get("index") == index), None
+    )
+    if existing:
+        return existing
+    entry = {
+        "index": index,
+        "todoId": str(todo_id),
+        "adoptedAt": datetime.now(UTC).isoformat(),
+    }
+    await conn.execute(
+        "update digests set adopted_actions = %s::jsonb where id = %s",
+        (json.dumps([*adopted, entry], ensure_ascii=False), str(digest_id)),
+    )
+    return entry
+
+
+async def action_states(conn: AsyncConnection, rows: list[dict]) -> dict[str, list[dict]]:
+    """把采纳记录补上待办当前状态，按 digest id 分组返回。
+
+    一次查询覆盖整页，避免每条摘要各查一次。
+    """
+    todo_ids = {
+        str(a.get("todoId"))
+        for row in rows
+        for a in (row.get("adopted_actions") or [])
+        if isinstance(a, dict) and a.get("todoId")
+    }
+    statuses: dict[str, dict] = {}
+    if todo_ids:
+        cur = await conn.execute(
+            "select id, status, text from todos where id = any(%s::uuid[])",
+            (list(todo_ids),),
+        )
+        statuses = {str(r["id"]): r for r in await cur.fetchall()}
+
+    out: dict[str, list[dict]] = {}
+    for row in rows:
+        states = []
+        for a in row.get("adopted_actions") or []:
+            if not isinstance(a, dict):
+                continue
+            todo = statuses.get(str(a.get("todoId")))
+            states.append(
+                {
+                    "index": a.get("index"),
+                    "todoId": a.get("todoId"),
+                    "adoptedAt": a.get("adoptedAt"),
+                    # 待办被删掉时为 None，前端据此提示「关联待办已删除」
+                    "todoStatus": todo["status"] if todo else None,
+                    "todoText": todo["text"] if todo else None,
+                }
+            )
+        out[str(row["id"])] = states
+    return out
+
+
+async def digest_evidence(conn: AsyncConnection, digest_ids: list[UUID]) -> dict[str, list[dict]]:
+    """证据快照 + 当前记录标题，供「这条建议依据什么」展示。"""
+    if not digest_ids:
+        return {}
+    cur = await conn.execute(
+        """
+        select e.digest_id, e.item_id, e.item_version, e.quote,
+               coalesce(i.title, i.file_name) as title, i.kind,
+               i.analysis_version as current_version
+        from digest_evidence e
+        left join items i on i.id = e.item_id and i.deleted_at is null
+        where e.digest_id = any(%s::uuid[])
+        order by e.digest_id, e.item_id
+        """,
+        ([str(d) for d in digest_ids],),
+    )
+    out: dict[str, list[dict]] = {}
+    for r in await cur.fetchall():
+        out.setdefault(str(r["digest_id"]), []).append(
+            {
+                "itemId": str(r["item_id"]),
+                "title": r.get("title") or "已删除的记录",
+                "kind": r.get("kind"),
+                "quote": r.get("quote"),
+                "itemVersion": r.get("item_version"),
+                "currentVersion": r.get("current_version"),
+                "missing": r.get("title") is None and r.get("kind") is None,
+            }
+        )
+    return out
+
 
 
 async def list_digests(conn: AsyncConnection, limit: int = 20, offset: int = 0) -> list[dict]:

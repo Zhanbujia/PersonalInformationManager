@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { useAuthStore } from '@/stores/auth'
 import { useDigestController } from '@/stores/digests'
 import { isNativeApp } from '@/api/endpoint'
+import * as client from '@/api/client'
 import { App as NativeApp } from '@capacitor/app'
 import type { PluginListenerHandle } from '@capacitor/core'
 import { useTodosStore } from '@/stores/todos'
@@ -14,6 +16,7 @@ import type { Digest } from '@/types'
 const todos = useTodosStore()
 
 const auth = useAuthStore()
+const router = useRouter()
 const controller = useDigestController(() => auth.user?.id)
 const { kind, range, rangeLoading, listLoading, submitting, pending, list, current,
   hasMore, error, rangeError, listError, busy, frozen, loadRange, loadList,
@@ -45,15 +48,52 @@ onUnmounted(() => {
   window.removeEventListener('focus', resume)
 })
 
+function stateOf(digest: Digest, index: number) {
+  return (digest.adoptedActions ?? []).find((s) => s.index === index) ?? null
+}
+
+function evidenceOf(digest: Digest, ids: string[]) {
+  const all = digest.evidence ?? []
+  return ids.map((id) => all.find((e) => e.itemId === id)).filter((e): e is NonNullable<typeof e> => !!e)
+}
+
+function stateLabel(state: NonNullable<ReturnType<typeof stateOf>>) {
+  if (state.todoStatus === 'done') return '已完成'
+  if (state.todoStatus === 'open') return '已加入待办'
+  if (state.todoStatus === 'dropped') return '待办已放弃'
+  return '关联待办已删除'
+}
+
 async function adopt(digest: Digest, index: number) {
   const item = digest.actionItems[index]
+  if (stateOf(digest, index)) return
   const session = controller.capture()
   try {
-    await todos.create(item.text)
-    if (controller.valid(session)) ElMessage.success('已加进待办')
+    const todo = await todos.create(item.text)
+    if (!controller.valid(session)) return
+    try {
+      await client.http.post(`/digests/${digest.id}/actions/${index}/adopt`, { todoId: todo.id })
+      if (!controller.valid(session)) return
+      await controller.refreshCurrent()
+      ElMessage.success('已加进待办，完成后这里会同步状态')
+    } catch (err) {
+      // 待办已经建好，只是没记上关联；提示用户去待办页，不要重复点。
+      if (controller.valid(session)) {
+        ElMessage.warning(`待办已创建，但未记录到这条建议：${(err as Error).message}`)
+      }
+    }
   } catch (err) {
     if (controller.valid(session)) ElMessage.error((err as Error).message)
   }
+}
+
+function openEvidence(e: { itemId: string; kind?: string | null; missing?: boolean }) {
+  if (e.missing) return
+  void router.push(
+    e.kind === 'file'
+      ? { name: 'library', query: { open: e.itemId } }
+      : { name: 'inbox', query: { focus: e.itemId } },
+  )
 }
 </script>
 
@@ -177,7 +217,28 @@ async function adopt(digest: Digest, index: number) {
               <div class="action-main">
                 <div class="action-text">{{ a.text }}</div>
                 <div class="small muted">{{ a.reason }}</div>
-                <button class="btn sm" @click="adopt(current, i)">加进待办</button>
+                <div v-if="evidenceOf(current, a.evidenceItemIds).length" class="evidence">
+                  <span class="tiny muted ev-label">依据</span>
+                  <button
+                    v-for="e in evidenceOf(current, a.evidenceItemIds)"
+                    :key="e.itemId"
+                    class="ev"
+                    :class="{ missing: e.missing }"
+                    :title="e.quote || e.title"
+                    :disabled="e.missing"
+                    @click="openEvidence(e)"
+                  >
+                    {{ e.title }}<span v-if="e.quote" class="ev-quote"> · {{ e.quote.slice(0, 30) }}…</span>
+                  </button>
+                </div>
+                <div class="action-foot">
+                  <span
+                    v-if="stateOf(current, i)"
+                    class="state"
+                    :class="stateOf(current, i)?.todoStatus || 'gone'"
+                  >{{ stateLabel(stateOf(current, i)!) }}</span>
+                  <button v-else class="btn sm" @click="adopt(current, i)">加进待办</button>
+                </div>
               </div>
             </div>
           </div>
@@ -366,10 +427,68 @@ async function adopt(digest: Digest, index: number) {
 }
 .action-main {
   min-width: 0;
+  flex: 1;
 }
 .action-text {
   font-size: 12.5px;
   line-height: 1.7;
+}
+.evidence {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+.ev-label {
+  flex-shrink: 0;
+}
+.ev {
+  max-width: 100%;
+  padding: 5px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 11.5px;
+  line-height: 1.4;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ev:hover:not(:disabled) {
+  border-color: var(--green);
+  color: var(--green);
+}
+.ev.missing {
+  color: var(--muted);
+  text-decoration: line-through;
+  cursor: default;
+}
+.ev-quote {
+  color: var(--muted);
+}
+.action-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+.state {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 12px;
+}
+.state.open,
+.state.done {
+  background: var(--green-soft);
+  color: var(--green);
 }
 .action .btn {
   margin-top: 8px;

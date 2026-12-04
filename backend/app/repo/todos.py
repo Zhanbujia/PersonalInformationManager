@@ -98,6 +98,7 @@ async def patch_todo(
     text: str | None = None,
     status: str | None = None,
     due_date: date | None = None,
+    clear_due: bool = False,
     priority: int | None = None,
 ) -> dict | None:
     sets: list[str] = []
@@ -114,6 +115,9 @@ async def patch_todo(
     if due_date is not None:
         sets.append("due_date = %(due)s")
         params["due"] = due_date
+    elif clear_due:
+        # 显式传 null 才清除；不传字段表示"不动"，两者必须分开
+        sets.append("due_date = null")
     if priority is not None:
         sets.append("priority = %(priority)s")
         params["priority"] = priority

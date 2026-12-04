@@ -191,6 +191,13 @@ export function useDigestController(account: () => string | undefined) {
     if (scope !== nextScope) { start(); return }
     if (!document.hidden) void poll()
   }
+  async function refreshCurrent() {
+    const id = current.value?.id
+    if (!id) return
+    const s = capture()
+    const digest = await client.http.get<Digest>(`/digests/${id}`)
+    if (valid(s) && current.value?.id === id) current.value = digest
+  }
   function acknowledgeFailure() {
     if (!pending.value?.failed) return
     pending.value = null
@@ -198,5 +205,6 @@ export function useDigestController(account: () => string | undefined) {
   }
   return { kind, range, rangeLoading, listLoading, submitting, pending, list, current,
     hasMore, error, rangeError, listError, busy, frozen, capture, valid,
-    start, stop, resume, loadRange, loadList, switchKind, submit, acknowledgeFailure }
+    start, stop, resume, loadRange, loadList, switchKind, submit, acknowledgeFailure,
+    refreshCurrent }
 }

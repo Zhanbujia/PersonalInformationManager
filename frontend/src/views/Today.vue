@@ -28,11 +28,8 @@ function onCaptureKeydown(event: KeyboardEvent) {
 
 async function loadTodos() {
   todoError.value = ''
-  try {
-    await todos.fetch()
-  } catch {
-    todoError.value = '待办加载失败，请重试'
-  }
+  await todos.fetchToday()
+  if (todos.todayError) todoError.value = todos.todayError
 }
 
 const now = new Date()
@@ -49,7 +46,13 @@ const greeting = computed(() => {
 
 const who = computed(() => auth.user?.displayName || auth.user?.email?.split('@')[0] || '')
 const stats = computed(() => overview.data)
-const todayTodos = computed(() => todos.open.slice(0, 5))
+/** 首页只显示今天到期与已逾期，不再拿全部未完成项的前五条充数。 */
+const todayTodos = computed(() => todos.today.slice(0, 8))
+const overdueCount = computed(() => {
+  const today = new Date()
+  const key = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`
+  return todos.today.filter((t) => t.dueDate && t.dueDate < key).length
+})
 
 const KIND_META: Record<string, { label: string; icon: string }> = {
   note: { label: '备忘录', icon: 'pen' },
@@ -96,7 +99,7 @@ async function quickCapture() {
 }
 
 async function toggleTodo(id: string) {
-  const todo = todos.open.find((t) => t.id === id)
+  const todo = todos.today.find((t) => t.id === id) ?? todos.open.find((t) => t.id === id)
   if (!todo || busyTodos.value.has(id) || todos.busy[id]) return
   busyTodos.value.add(id)
   const session = captureTodosSession()
@@ -191,22 +194,26 @@ onMounted(() => {
     <div class="dash-grid">
       <section class="card card-pad">
         <div class="section-head">
-          <h2>今天要做</h2>
+          <h2>今日与逾期</h2>
           <button class="more" @click="router.push({ name: 'todos' })">全部待办 →</button>
+        </div>
+
+        <div v-if="overdueCount" class="todo-overdue-note" role="status">
+          有 {{ overdueCount }} 项已逾期，优先处理。
         </div>
 
         <div v-if="todoError" class="todo-error" role="alert">
           <span>{{ todoError }}</span>
-          <button class="btn sm" :disabled="todos.loading" @click="loadTodos">重新加载</button>
+          <button class="btn sm" :disabled="todos.todayLoading" @click="loadTodos">重新加载</button>
         </div>
-        <div v-if="todos.loading && !todayTodos.length" class="mini-skeleton">
+        <div v-if="todos.todayLoading && !todayTodos.length" class="mini-skeleton">
           <div class="skeleton" style="width: 70%" />
           <div class="skeleton" style="width: 55%" />
         </div>
 
         <div v-else-if="!todayTodos.length && !todoError" class="empty small">
           <AppIcon name="check" :size="22" />
-          <span>今天没有待办。记一条含「要做什么」的内容，后台会自动抽成待办。</span>
+          <span>今天没有到期待办。新建一条带截止日期的待办，或处理「以后」里的事项。</span>
         </div>
 
         <ul v-else class="todo-list">
@@ -219,7 +226,9 @@ onMounted(() => {
               <div class="t-title">{{ t.text }}</div>
               <div class="t-meta">
                 <span class="pri" :class="{ low: t.priority > 1 }" />
-                <span>{{ t.dueDate ? `截止 ${t.dueDate}` : '没有期限' }}</span>
+                <span :class="{ late: t.dueDate && t.dueDate < new Date().toISOString().slice(0, 10) }">
+                  {{ t.dueDate ? `截止 ${t.dueDate}` : '今天' }}
+                </span>
               </div>
             </div>
           </li>
@@ -606,6 +615,15 @@ onMounted(() => {
 
 .rec { color: inherit; text-decoration: none; }
 .todo-error { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; color: var(--warn); }
+.todo-overdue-note {
+  margin: 0 16px 10px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 12px;
+}
+.t-meta .late { color: var(--danger); font-weight: 500; }
 .check:disabled { color: var(--muted); cursor: wait; }
 .rec:focus-visible, .check:focus-visible, .more:focus-visible { outline: 2px solid var(--green); outline-offset: 3px; }
 @media (max-width: 860px) {

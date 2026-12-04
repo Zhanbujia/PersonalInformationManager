@@ -4,6 +4,7 @@ import { getApiBase } from '@/api/endpoint'
 import type { Todo, TodoGroup } from '@/types'
 
 interface TodoPage { groups: TodoGroup[]; total: number; hasMore: boolean }
+interface TodoListPage { items: Todo[]; total: number; hasMore: boolean }
 const sessions = client as typeof client & {
   captureSession?: () => unknown
   assertSession?: (session: any) => void
@@ -27,6 +28,11 @@ export const useTodosStore = defineStore('todos', {
     busy: {} as Record<string, boolean>, errors: {} as Record<string, string>,
     error: '', refreshError: '', total: 0, hasMore: false, offset: 0, pageSize: 50,
     request: 0, revision: 0, retryIds: {} as Record<string, string>,
+    /** 今日 + 已逾期（首页只关心这部分，不再拿全部未完成凑数） */
+    today: [] as Todo[], todayLoading: false, todayError: '',
+    /** 已完成列表：撤销完成、回顾做过什么 */
+    completed: [] as Todo[], completedTotal: 0, completedOffset: 0,
+    completedLoading: false, completedError: '', completedPageSize: 30, completedRequest: 0,
   }),
   actions: {
     async fetch(offset = 0) {
@@ -54,11 +60,53 @@ export const useTodosStore = defineStore('todos', {
         if (request === this.request) this.loading = false
       }
     },
+    /** 首页用：只取今天到期与逾期的未完成项（按优先级、截止日排序）。 */
+    async fetchToday() {
+      const session = captureTodosSession()
+      const revision = this.revision
+      const today = (() => {
+        const d = new Date()
+        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+      })()
+      this.todayLoading = true
+      this.todayError = ''
+      try {
+        const page = await client.http.get<{ items: Todo[] }>(
+          `/todos?status=open&due_before=${today}&limit=20&offset=0`,
+        )
+        if (revision !== this.revision || !isTodosSessionCurrent(session)) return
+        this.today = page.items
+      } catch {
+        if (isTodosSessionCurrent(session)) this.todayError = '今日待办加载失败，请重试'
+      } finally {
+        if (isTodosSessionCurrent(session)) this.todayLoading = false
+      }
+    },
+    async fetchCompleted(offset = 0) {
+      const session = captureTodosSession()
+      const request = ++this.completedRequest
+      this.completedLoading = true
+      this.completedError = ''
+      try {
+        const page = await client.http.get<TodoListPage>(
+          `/todos?status=done&limit=${this.completedPageSize}&offset=${offset}`,
+        )
+        if (request !== this.completedRequest || !isTodosSessionCurrent(session)) return
+        this.completed = page.items
+        this.completedTotal = page.total
+        this.completedOffset = offset
+      } catch {
+        if (request === this.completedRequest && isTodosSessionCurrent(session)) this.completedError = '已完成待办加载失败，请重试'
+      } finally {
+        if (request === this.completedRequest) this.completedLoading = false
+      }
+    },
     async refreshAfterWrite(session: ReturnType<typeof captureTodosSession>) {
       if (!isTodosSessionCurrent(session)) return
       try {
         const offset = this.offset >= this.total && this.offset > 0 ? Math.max(0, this.offset - this.pageSize) : this.offset
-        await this.fetch(offset)
+        await Promise.all([this.fetch(offset), this.fetchToday()])
+        if (this.completed.length) await this.fetchCompleted(this.completedOffset)
       } catch {
         if (isTodosSessionCurrent(session)) this.refreshError = '待办已保存，但列表刷新失败；请重新加载，不要重复提交'
       }
@@ -110,9 +158,14 @@ export const useTodosStore = defineStore('todos', {
         this.revision++
         const wasOpen = todo.status === 'open'
         this.open = this.open.filter(t => t.id !== todo.id)
+        this.today = this.today.filter(t => t.id !== todo.id)
+        this.completed = this.completed.filter(t => t.id !== todo.id)
         this.groups = this.groups.map(g => ({ ...g, todos: g.todos.filter(t => t.id !== todo.id) }))
-        if (next === 'open') this.open.push(updated)
-        else if (wasOpen) this.total = Math.max(0, this.total - 1)
+        if (next === 'done') this.completed = [updated, ...this.completed]
+        if (next === 'open') {
+          this.open.push(updated)
+          if (updated.dueDate && updated.dueDate <= todayKey()) this.today.push(updated)
+        } else if (wasOpen) this.total = Math.max(0, this.total - 1)
         await this.refreshAfterWrite(session)
         return updated
       } catch (err) {
@@ -122,5 +175,42 @@ export const useTodosStore = defineStore('todos', {
         delete this.busy[todo.id]
       }
     },
+    /** 编辑文字、改截止日、调整优先级都走这里；成功后原地替换各列表。 */
+    async update(todo: Todo, patch: { text?: string; dueDate?: string | null; priority?: number }) {
+      if (this.busy[todo.id]) throw new Error('这条待办正在更新，请稍候')
+      const session = captureTodosSession()
+      this.busy[todo.id] = true
+      delete this.errors[todo.id]
+      this.refreshError = ''
+      try {
+        assertCurrent(session)
+        const updated = await client.http.patch<Todo>(
+          `/todos/${encodeURIComponent(todo.id)}`,
+          {
+            ...(patch.text !== undefined ? { text: patch.text } : {}),
+            ...(patch.dueDate !== undefined ? { dueDate: patch.dueDate } : {}),
+            ...(patch.priority !== undefined ? { priority: patch.priority } : {}),
+          },
+        )
+        if (!isTodosSessionCurrent(session)) return updated
+        this.revision++
+        const replace = (list: Todo[]) => list.map(t => (t.id === updated.id ? updated : t))
+        this.open = replace(this.open)
+        this.completed = replace(this.completed)
+        this.groups = this.groups.map(g => ({ ...g, todos: replace(g.todos) }))
+        await this.refreshAfterWrite(session)
+        return updated
+      } catch (err) {
+        if (isTodosSessionCurrent(session)) this.errors[todo.id] = (err as Error).message || '修改失败，请重试'
+        throw err
+      } finally {
+        delete this.busy[todo.id]
+      }
+    },
   },
 })
+
+function todayKey(): string {
+  const d = new Date()
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}

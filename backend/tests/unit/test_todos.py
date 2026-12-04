@@ -111,3 +111,27 @@ async def test_same_client_id_returns_existing_row():
     assert result == {"id": "existing"}
     assert "on conflict (user_id, client_id) do nothing" in conn.calls[0][0]
     assert conn.calls[1][1] == (str(user_id), "web-retry")
+
+
+async def test_patch_can_clear_due_date_but_not_when_omitted():
+    """不传 dueDate 表示不动；显式 null 才是清除。"""
+    from app.repo import todos as repo
+
+    class C:
+        def __init__(self):
+            self.calls = []
+
+        async def execute(self, sql, params=None):
+            self.calls.append((sql, params))
+            return self
+
+        async def fetchone(self):
+            return {"id": "x"}
+
+    omitted = C()
+    await repo.patch_todo(omitted, uuid4(), text="改字")
+    assert "due_date =" not in omitted.calls[-1][0]
+
+    cleared = C()
+    await repo.patch_todo(cleared, uuid4(), clear_due=True)
+    assert "due_date = null" in cleared.calls[-1][0]

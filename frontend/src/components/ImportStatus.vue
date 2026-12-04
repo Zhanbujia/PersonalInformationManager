@@ -74,6 +74,21 @@ async function poll() {
   if (!document.hidden && (open.value || activeCount.value > 0)) await refresh(true)
   if (mounted) timer = window.setTimeout(() => void poll(), 2500)
 }
+
+const cancelling = ref<Record<string, boolean>>({})
+async function cancelTask(t: ImportTask) {
+  if (cancelling.value[t.id]) return
+  cancelling.value = { ...cancelling.value, [t.id]: true }
+  try {
+    await store.cancelIngest(t.id)
+    ElMessage.success('已取消排队中的解析')
+    await refresh(true)
+  } catch (e) {
+    ElMessage.error((e as Error).message || '取消失败')
+  } finally {
+    cancelling.value = { ...cancelling.value, [t.id]: false }
+  }
+}
 onMounted(() => {
   void refresh()
   timer = window.setTimeout(() => void poll(), 2500)
@@ -320,6 +335,9 @@ function metricText(t: ImportTask) {
                   <span class="sep">·</span>
                   <span>{{ metricText(t) }}</span>
                   <button v-if="t.status === 'failed'" class="retry" @click="retry(t)">重试</button>
+                  <button v-else-if="t.status === 'queued'" class="retry" :disabled="cancelling[t.id]" @click="cancelTask(t)">
+                    {{ cancelling[t.id] ? '取消中…' : '取消' }}
+                  </button>
                 </div>
 
                 <p v-if="t.parseError" class="row-err">{{ t.parseError }}</p>
