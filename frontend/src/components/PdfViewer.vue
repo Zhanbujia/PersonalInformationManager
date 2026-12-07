@@ -1599,7 +1599,13 @@ watch(() => [props.fileId, props.srcPath], () => {
   pointer-events: none;
 }
 .pdfv-text-layer :deep(::selection) {
+  /* 文本层只是为了"能选中/能搜索"而存在的透明文字：
+     选中时浏览器会用系统高亮色把这段文字重新画一遍，于是透明字变成可见，
+     和画布上的字差几像素，看起来就是"重影"。这里把选中前景也设成透明，
+     只留高亮底色，画面上永远只有画布那一份文字。 */
   background: rgba(37, 99, 235, 0.35);
+  color: transparent;
+  -webkit-text-fill-color: transparent;
 }
 .pdfv-text-layer :deep(mark.pdfv-hit) {
   background: rgba(250, 204, 21, 0.55);
