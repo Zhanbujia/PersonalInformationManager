@@ -31,6 +31,8 @@ export interface UploadBatch {
   notAttempted: number
   results: UploadResult[]
   collectionId: string | null
+  /** 只上传不解析：批量重试时沿用同一意图 */
+  skipAnalysis?: boolean
   refreshError?: string
 }
 export type ImportFilter = 'active' | 'all' | 'failed'
@@ -289,11 +291,16 @@ export const useLibraryStore = defineStore('library', {
       await this.fetchFiles(true)
     },
 
-    async uploadFiles(files: File[], collectionId: string | null): Promise<UploadBatch> {
+    async uploadFiles(
+      files: File[],
+      collectionId: string | null,
+      options: { skipAnalysis?: boolean } = {},
+    ): Promise<UploadBatch> {
       if (this.uploading) throw new Error('已有上传批次进行中，请稍后重试')
       const session = capture()
+      const skipAnalysis = !!options.skipAnalysis
       const batch: UploadBatch = { ok: 0, dup: 0, failed: 0, cancelled: 0, notAttempted: files.length,
-        collectionId, results: files.map(file => ({ file, status: 'not attempted', message: '尚未尝试' })) }
+        collectionId, skipAnalysis, results: files.map(file => ({ file, status: 'not attempted', message: '尚未尝试' })) }
       const controller = new AbortController()
       uploadAbort = controller
       this.uploading = true
@@ -307,9 +314,10 @@ export const useLibraryStore = defineStore('library', {
             const form = new FormData()
             form.append('file', result.file)
             if (collectionId && collectionId !== 'uncategorized') form.append('collectionId', collectionId)
+            if (skipAnalysis) form.append('skipAnalysis', 'true')
             await http.upload<{ id: string }>('/items/upload', form, controller.signal)
             result.status = 'ok'
-            result.message = '已上传，等待后台解析'
+            result.message = skipAnalysis ? '已上传，未解析' : '已上传，等待后台解析'
             batch.ok++
           } catch (e) {
             if (controller.signal.aborted) {
@@ -379,7 +387,7 @@ export const useLibraryStore = defineStore('library', {
       }
       const files = batch.results.filter(r => r.status === 'failed').map(r => r.file)
       if (!files.length) return
-      return this.uploadFiles(files, batch.collectionId)
+      return this.uploadFiles(files, batch.collectionId, { skipAnalysis: batch.skipAnalysis })
     },
 
     async removeFile(id: string) {

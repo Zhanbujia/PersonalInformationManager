@@ -650,16 +650,51 @@ async function onFilePageSize(size: number): Promise<void> {
   window.scrollTo({ top: 0, behavior: 'smooth' })
 }
 
-function pickFiles() {
-  if (!store.uploading) fileInput.value?.click()
+const uploadMode = ref<'parse' | 'store'>('parse')
+const largeOpen = ref(false)
+const pendingLarge = ref<File[]>([])
+/** 超过这个大小的文件解析要几分钟，先问一句再决定要不要解析。 */
+const LARGE_FILE_BYTES = 20 * 1024 * 1024
+
+function pickFiles(mode: 'parse' | 'store' = 'parse') {
+  if (store.uploading) return
+  uploadMode.value = mode
+  fileInput.value?.click()
 }
 
 async function onFileChange(e: Event) {
   const input = e.target as HTMLInputElement
   const files = Array.from(input.files || [])
   input.value = ''
-  if (files.length) await doUpload(files)
+  if (!files.length) return
+  if (uploadMode.value === 'parse' && files.some((f) => f.size > LARGE_FILE_BYTES)) {
+    pendingLarge.value = files
+    largeOpen.value = true
+    return
+  }
+  await doUpload(files, uploadMode.value)
 }
+
+async function startLargeUpload(mode: 'parse' | 'store') {
+  const files = pendingLarge.value
+  largeOpen.value = false
+  pendingLarge.value = []
+  if (files.length) await doUpload(files, mode)
+}
+
+function onUploadCommand(cmd: string) {
+  pickFiles(cmd === 'store' ? 'store' : 'parse')
+}
+
+const pendingLargeLabel = computed(() => {
+  const files = pendingLarge.value
+  if (!files.length) return ''
+  const biggest = files.reduce((a, b) => (a.size >= b.size ? a : b))
+  const mb = (biggest.size / 1024 / 1024).toFixed(1)
+  return files.length === 1
+    ? `「${biggest.name}」约 ${mb} MB`
+    : `${files.length} 个文件，最大「${biggest.name}」约 ${mb} MB`
+})
 
 function onDrop(e: DragEvent) {
   dragOver.value = false
@@ -676,7 +711,9 @@ function reportUpload(batch: UploadBatch) {
     batch.cancelled ? `已取消 ${batch.cancelled}` : '',
     batch.notAttempted ? `未发送 ${batch.notAttempted}` : '',
   ].filter(Boolean)
-  const message = parts.length ? `上传结束：${parts.join('，')}` : '上传结束'
+  const message = parts.length
+    ? `${store.uploadBatch?.skipAnalysis ? '上传结束（未解析）' : '上传结束'}：${parts.join('，')}`
+    : '上传结束'
   if (batch.failed || batch.cancelled) ElMessage.warning(message)
   else ElMessage.success(message)
   if (batch.refreshError) ElMessage.warning(batch.refreshError)
@@ -700,7 +737,7 @@ const batchSummary = computed(() => {
     b.failed ? `失败 ${b.failed}` : '',
     b.cancelled ? `已取消 ${b.cancelled}` : '',
   ].filter(Boolean)
-  return `本批 ${total} 个文件${parts.length ? `：${parts.join(' · ')}` : ''}`
+  return `本批 ${total} 个文件${b.skipAnalysis ? '（仅上传，未解析）' : ''}${parts.length ? `：${parts.join(' · ')}` : ''}`
 })
 
 const STATUS_TEXT: Record<string, string> = {
@@ -716,9 +753,12 @@ function dismissBatch() {
   batchOpen.value = false
 }
 
-async function doUpload(files: File[]) {
+async function doUpload(files: File[], mode: 'parse' | 'store' = uploadMode.value) {
   try {
-    reportUpload(await store.uploadFiles(files, store.collectionFilter))
+    uploadMode.value = mode
+    reportUpload(
+      await store.uploadFiles(files, store.collectionFilter, { skipAnalysis: mode === 'store' }),
+    )
   } catch (e) {
     ElMessage.error((e as Error).message)
   }
@@ -1276,7 +1316,7 @@ const STAGE_TEXT: Record<string, string> = {
 function statusText(f: LibraryFile) {
   const stage = f.ingestStage || ''
   if (stage === 'failed' || f.analysisStatus === 'failed') return '解析失败'
-  if (stage === 'skipped') return '已跳过'
+  if (stage === 'skipped') return '未解析'
   if (stage && stage !== 'queued' && stage !== 'done') {
     return `${STAGE_TEXT[stage] || '处理中'} ${f.ingestProgress ?? 0}%`
   }
@@ -1563,10 +1603,23 @@ function cancelUploads() {
         <select v-model="store.ext" aria-label="按类型筛选">
           <option v-for="o in extOptions" :key="o.value" :value="o.value">{{ o.label }}</option>
         </select>
-        <button class="btn primary" :disabled="store.uploading" @click="pickFiles">
-          <AppIcon name="upload" :size="15" />
-          {{ store.uploading ? '上传中…' : '上传' }}
-        </button>
+        <div class="upload-split">
+          <button class="btn primary" :disabled="store.uploading" @click="pickFiles('parse')">
+            <AppIcon name="upload" :size="15" />
+            {{ store.uploading ? '上传中…' : '上传' }}
+          </button>
+          <el-dropdown trigger="click" :disabled="store.uploading" @command="onUploadCommand">
+            <button class="btn primary caret" :disabled="store.uploading" aria-label="更多上传方式">
+              <AppIcon name="chevron" :size="12" />
+            </button>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item command="parse">上传并解析</el-dropdown-item>
+                <el-dropdown-item command="store">只上传（不解析）</el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
+        </div>
         <button v-if="!selectMode" class="btn sm pick-toggle" :disabled="!store.files.length" @click="enterSelect()">选择</button>
         <button v-else class="btn sm pick-toggle" @click="exitSelect">退出选择</button>
         <input ref="fileInput" type="file" multiple :accept="accept" hidden @change="onFileChange" />
@@ -1613,7 +1666,7 @@ function cancelUploads() {
         <div class="empty-title">{{ store.q || store.ext ? '没有匹配的文件' : '这里还没有文件' }}</div>
         <div class="empty-hint">{{ store.q || store.ext ? '试试缩短关键词、切换类型，或到全部文件中查找。' : '上传后自动解析，支持搜索正文和问答引用。' }}</div>
         <button v-if="store.q || store.ext" class="btn primary" @click="resetSearch">清除搜索与类型筛选</button>
-        <button v-else class="btn primary" :disabled="store.uploading" @click="pickFiles">上传第一份文件</button>
+        <button v-else class="btn primary" :disabled="store.uploading" @click="pickFiles('parse')">上传第一份文件</button>
       </div>
 
       <div v-else-if="store.view === 'grid'" class="grid" :class="{ selecting: selectMode }">
@@ -1801,7 +1854,7 @@ function cancelUploads() {
         <button class="btn sm" @click="renameFile(selected)">重命名</button>
         <button class="btn sm" @click="startEditParsed">编辑解析正文</button>
         <button class="btn sm" :disabled="selected.analysisStatus === 'running'" @click="reanalyzeSelected">
-          重新分析
+          {{ selected.analysisStatus === 'skipped' ? '开始解析' : '重新分析' }}
         </button>
         <select :value="selected.collectionId || ''" aria-label="移动到分类" @change="onMoveChange">
           <option value="">未分类</option>
@@ -1985,7 +2038,9 @@ function cancelUploads() {
             <button class="btn" @click="download(selected)">下载原文件</button>
             <button class="btn" @click="renameFile(selected)">重命名</button>
             <button class="btn" :disabled="previewLoading || editingParsed || previewSaving" @click="startEditParsed">编辑解析正文</button>
-            <button class="btn" :disabled="selected.analysisStatus === 'running' || previewSaving" @click="reanalyzeSelected">重新分析</button>
+            <button class="btn" :disabled="selected.analysisStatus === 'running' || previewSaving" @click="reanalyzeSelected">
+              {{ selected.analysisStatus === 'skipped' ? '开始解析' : '重新分析' }}
+            </button>
           </div>
           <label class="more-move">移动到分类
             <select :value="selected.collectionId || ''" @change="onMoveChange">
@@ -2177,6 +2232,19 @@ function cancelUploads() {
           </div>
         </div>
     </Teleport>
+
+    <el-dialog v-model="largeOpen" title="文件较大，怎么处理？" width="min(480px, calc(100% - 24px))">
+      <p class="small" style="margin-top: 0">{{ pendingLargeLabel }}。</p>
+      <p class="small muted">
+        解析大文件通常要几分钟甚至更久，期间会占用后台队列。
+        「只上传」会立刻完成，之后仍可在文件详情里点「重新分析」补上。
+      </p>
+      <template #footer>
+        <button class="btn sm" @click="largeOpen = false; pendingLarge = []">取消</button>
+        <button class="btn sm" @click="startLargeUpload('store')">只上传</button>
+        <button class="btn sm primary" @click="startLargeUpload('parse')">仍要解析</button>
+      </template>
+    </el-dialog>
 
     <el-dialog v-model="batchOpen" title="本批上传结果" width="min(520px, calc(100% - 24px))">
       <p class="small muted" style="margin-top: 0">{{ batchSummary }}</p>
@@ -2432,6 +2500,21 @@ function cancelUploads() {
   color: var(--ink);
   font-size: 13px;
   font-family: inherit;
+}
+/* 上传按钮拆成「主按钮 + 小箭头」，日常一按就走解析，想跳过解析再从箭头选 */
+.upload-split {
+  display: inline-flex;
+  align-items: stretch;
+}
+.upload-split .btn:first-child {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+.upload-split .caret {
+  margin-left: 1px;
+  padding-inline: 8px;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
 }
 .skeleton-wrap {
   display: flex;
@@ -3371,9 +3454,15 @@ function cancelUploads() {
     min-width: 0;
     flex: none;
   }
-  .lib-toolbar .btn.primary {
+  .lib-toolbar .upload-split {
     grid-column: 2;
+  }
+  .lib-toolbar .upload-split .btn {
+    min-height: 44px;
     padding-inline: 12px;
+  }
+  .lib-toolbar .upload-split .caret {
+    padding-inline: 8px;
   }
   .lib-toolbar .pick-toggle {
     grid-column: 3;

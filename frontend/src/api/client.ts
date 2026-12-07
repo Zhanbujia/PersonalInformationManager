@@ -88,6 +88,7 @@ export function onSessionReset(fn: () => void): () => void {
 /** 递增代次并通知所有业务 store 清空。重复调用是安全的。 */
 export function resetSession(): void {
   sessionEpoch++
+  clearByteCache()
   for (const fn of sessionResetListeners) {
     try {
       fn()
@@ -166,6 +167,55 @@ export async function fetchBytes(path: string): Promise<Uint8Array> {
   }
   if (!res.ok) throw new ApiError(res.status, 'blob_failed', `加载失败（${res.status}）`)
   return new Uint8Array(await res.arrayBuffer())
+}
+
+/**
+ * PDF 字节的小缓存：内联预览与全屏预览是两个组件实例，
+ * 不缓存的话每次全屏都要把几十 MB 的 PDF 重新下载一遍，
+ * 用户看到的就是「正在加载 PDF…」反复出现。
+ *
+ * 按字节预算做 LRU，超预算淘汰最久未用的；会话切换整体清空。
+ */
+const BYTE_CACHE_BUDGET = 64 * 1024 * 1024
+const byteCache = new Map<string, Uint8Array>()
+const inflightBytes = new Map<string, Promise<Uint8Array>>()
+let byteCacheTotal = 0
+
+export function clearByteCache(): void {
+  byteCache.clear()
+  inflightBytes.clear()
+  byteCacheTotal = 0
+}
+
+export async function fetchBytesCached(path: string): Promise<Uint8Array> {
+  const key = `${sessionEpoch}:${path}`
+  const hit = byteCache.get(key)
+  if (hit) {
+    // 命中后移到队尾，保持「最近使用」顺序
+    byteCache.delete(key)
+    byteCache.set(key, hit)
+    return hit
+  }
+  const running = inflightBytes.get(key)
+  if (running) return running
+  const task = fetchBytes(path)
+    .then((bytes) => {
+      // 单个文件超过预算就不缓存，避免一份超大 PDF 把预算占满
+      if (bytes.byteLength <= BYTE_CACHE_BUDGET) {
+        byteCache.set(key, bytes)
+        byteCacheTotal += bytes.byteLength
+        for (const [oldKey, old] of byteCache) {
+          if (byteCacheTotal <= BYTE_CACHE_BUDGET) break
+          if (oldKey === key) continue
+          byteCache.delete(oldKey)
+          byteCacheTotal -= old.byteLength
+        }
+      }
+      return bytes
+    })
+    .finally(() => inflightBytes.delete(key))
+  inflightBytes.set(key, task)
+  return task
 }
 
 /** 带鉴权取二进制并转成 object URL（图片预览用）。 */

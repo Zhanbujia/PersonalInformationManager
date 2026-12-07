@@ -2,7 +2,7 @@
   <!-- 全屏时挂到 body，避免被右侧预览卡的 sticky 层叠上下文困住（侧栏/顶栏会压在上面） -->
   <Teleport to="body" :disabled="!fs">
   <div class="pdfv" :class="{ fs, inReader }">
-    <div v-if="state === 'loading'" class="pdfv-tip">{{ loadingLabel || '正在加载 PDF…' }}</div>
+    <div v-if="state === 'loading' && showLoadingTip" class="pdfv-tip">{{ loadingLabel || '正在加载 PDF…' }}</div>
 
     <div v-else-if="state === 'password'" class="pdfv-tip">
       该 PDF 有密码保护，请在电脑上先解除密码后重新上传。
@@ -182,7 +182,7 @@
  */
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import AppIcon from '@/components/AppIcon.vue'
-import { downloadFile, fetchBytes } from '@/api/client'
+import { downloadFile, fetchBytesCached } from '@/api/client'
 import { openPdf, type PdfHandle, type PdfOutlineItem } from '@/native/pdf'
 import { pushBackLayer } from '@/native/back'
 
@@ -215,6 +215,16 @@ interface PageView {
 }
 
 const state = ref<'loading' | 'ready' | 'password' | 'error'>('loading')
+/** 加载提示延迟出现：命中缓存时通常 100ms 内就绪，闪一下文字比不显示更烦。 */
+const showLoadingTip = ref(false)
+let loadingTipTimer: number | undefined
+function scheduleLoadingTip(): void {
+  window.clearTimeout(loadingTipTimer)
+  showLoadingTip.value = false
+  loadingTipTimer = window.setTimeout(() => {
+    if (state.value === 'loading') showLoadingTip.value = true
+  }, 500)
+}
 const errorMessage = ref('')
 const pageCount = ref(0)
 const pages = ref<PageView[]>([])
@@ -263,6 +273,7 @@ async function load(): Promise<void> {
   const current = generation
   const valid = () => !disposed && current === generation
   state.value = 'loading'
+  scheduleLoadingTip()
   errorMessage.value = ''
   cur.value = 0
   initialRestored = false
@@ -287,7 +298,7 @@ async function load(): Promise<void> {
   try {
     await closing
     if (!valid()) return
-    const bytes = await fetchBytes(fetchPath())
+    const bytes = await fetchBytesCached(fetchPath())
     if (!valid()) return
     const opened = await openPdf(bytes)
     if (!valid()) {
@@ -1106,6 +1117,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   disposed = true
+  window.clearTimeout(loadingTipTimer)
   disposeBackLayer?.()
   disposeBackLayer = null
   pointers.clear()
