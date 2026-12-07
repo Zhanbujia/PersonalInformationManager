@@ -73,6 +73,7 @@ export interface PdfHandle {
     targetWidth: number,
     container: HTMLElement,
     rotation?: number,
+    isCurrent?: () => boolean,
   ): Promise<void>
   /** 取某页纯文本，供全文搜索 */
   getPageText?(page: number): Promise<string>
@@ -203,20 +204,35 @@ async function openPdfjs(bytes: Uint8Array): Promise<PdfHandle> {
         p.cleanup()
       }
     },
-    async renderTextLayer(page, targetWidth, container, rotation = 0) {
+    async renderTextLayer(
+      page: number,
+      targetWidth: number,
+      container: HTMLElement,
+      rotation = 0,
+      isCurrent?: () => boolean,
+    ): Promise<void> {
       const p = await doc.getPage(page + 1)
       const viewport = pageViewport(p, targetWidth, rotation)
       try {
         const content = await p.getTextContent()
-        container.replaceChildren()
-        // pdf.js 的文本层用 --scale-factor 计算 span 字号和容器宽高；不设会全部挤到左上角。
-        container.style.setProperty('--scale-factor', String(viewport.scale))
+        if (isCurrent && !isCurrent()) return
+        // 先渲染到游离节点，再一次性替换：
+        // 文本层是分片异步追加的，若直接写进可见容器，
+        // 缩放时新旧两次渲染会交错，出现两套偏移的透明文字，
+        // 选中时就能看到"文字被分成两块"。
+        const holder = document.createElement('div')
+        holder.style.setProperty('--scale-factor', String(viewport.scale))
         const textLayer = new pdfjsLib.TextLayer({
           textContentSource: content,
-          container,
+          container: holder,
           viewport,
         })
         await textLayer.render()
+        if (isCurrent && !isCurrent()) return
+        container.style.setProperty('--scale-factor', String(viewport.scale))
+        container.dataset.pdfScale = String(viewport.scale)
+        container.dataset.pdfWidth = String(viewport.width)
+        container.replaceChildren(...Array.from(holder.children))
       } finally {
         p.cleanup()
       }
@@ -279,9 +295,9 @@ export async function openPdf(bytes: Uint8Array): Promise<PdfHandle> {
       if (active.outline.length) return active.outline
       return (await ensureAux()).outline
     },
-    async renderTextLayer(page, targetWidth, container, rotation = 0) {
+    async renderTextLayer(page, targetWidth, container, rotation = 0, isCurrent) {
       const doc = active.renderTextLayer ? active : await ensureAux()
-      await doc.renderTextLayer?.(page, targetWidth, container, rotation)
+      await doc.renderTextLayer?.(page, targetWidth, container, rotation, isCurrent)
     },
     async getPageText(page) {
       const doc = active.getPageText ? active : await ensureAux()
