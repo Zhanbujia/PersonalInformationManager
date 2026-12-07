@@ -316,7 +316,14 @@ async def set_extracted_text(
     search_text: str,
 ) -> int:
     """把从文件抽出的正文写回主表。**不动 content_hash**：文件记录的哈希是文件字节哈希，
-    改了会破坏"同一文件重复上传"的去重语义。"""
+    改了会破坏"同一文件重复上传"的去重语义。
+
+    写库前再兜一层 NUL 清理：抽取层已经清过，但正文也可能来自用户粘贴/第三方解析器，
+    让数据库报 DataError 不如在这里就地修好。
+    """
+    body_md = body_md.replace("\x00", "") if "\x00" in body_md else body_md
+    raw_input = raw_input.replace("\x00", "") if "\x00" in raw_input else raw_input
+    search_text = search_text.replace("\x00", "") if "\x00" in search_text else search_text
     cur = await conn.execute(
         """
         update items

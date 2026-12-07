@@ -144,6 +144,7 @@ async def upload_item(
     file: UploadFile = File(...),
     title: str | None = Form(default=None),
     collection_id: str | None = Form(default=None, alias="collectionId"),
+    skip_analysis: bool = Form(default=False, alias="skipAnalysis"),
     auth: AuthUser = Depends(current_user),
     db: Database = Depends(get_db),
 ) -> dict:
@@ -151,6 +152,10 @@ async def upload_item(
 
     这里只做「存盘 + 落库 + 投递任务」——三件都快的事，提交即返回。
     抽文本、分析、切片都在 worker 里做，和纯文本记录走同一条流水线。
+
+    `skipAnalysis=true` 时只存文件、不投递任务，记录标成「已跳过」：
+    大文件（几百页 PDF）解析要几分钟，用户可以选择先存着，之后在文件详情里
+    点「重新分析」再处理。
     """
     filename = (file.filename or "").strip()
     if not filename:
@@ -213,12 +218,25 @@ async def upload_item(
                     detail={"duplicateOf": str(duplicate["id"])},
                 )
             assert created is not None
-            # 与落库同一事务：不会出现"文件存了但永远不会被解析"
-            await infra_repo.enqueue(
-                conn,
-                kind="ingest",
-                payload={"itemId": str(created["id"]), "userId": str(auth.id)},
-            )
+            if skip_analysis:
+                # 只上传：跳过抽取，状态直接落到「已跳过」，不投任务。
+                await conn.execute(
+                    """
+                    update items
+                       set ingest_stage = 'skipped', analysis_status = 'skipped',
+                           ingest_progress = 0, ingest_finished_at = now(), updated_at = now()
+                     where id = %s
+                    """,
+                    (str(created["id"]),),
+                )
+                created["analysis_status"] = "skipped"
+            else:
+                # 与落库同一事务：不会出现"文件存了但永远不会被解析"
+                await infra_repo.enqueue(
+                    conn,
+                    kind="ingest",
+                    payload={"itemId": str(created["id"]), "userId": str(auth.id)},
+                )
     except Exception:
         # 任何失败都不要留下孤儿文件
         store.remove(key)

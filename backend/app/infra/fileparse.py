@@ -134,7 +134,7 @@ def _strip_markup(s: str) -> str:
 
 # ---------------------------------------------------------------- Office / PDF
 
-def _extract_pdf(path: Path) -> str:
+def _extract_pdf(path: Path, *, max_pages: int = 600) -> str:
     try:
         from pypdf import PdfReader
     except ImportError as exc:  # pragma: no cover
@@ -148,7 +148,12 @@ def _extract_pdf(path: Path) -> str:
             except Exception as exc:  # noqa: BLE001
                 raise FileParseError("PDF 已加密，无法解析") from exc
         pages: list[str] = []
-        for page in reader.pages:
+        total = len(reader.pages)
+        # 几百页的大部头全文抽取要几十秒，单 worker 会把队列卡住；
+        # 只取前 N 页，并在正文末尾说明，避免用户以为内容缺失。
+        for index, page in enumerate(reader.pages):
+            if index >= max_pages:
+                break
             try:
                 pages.append(page.extract_text() or "")
             except Exception:  # noqa: BLE001 - 单页坏了不影响其它页
@@ -161,6 +166,8 @@ def _extract_pdf(path: Path) -> str:
     text = "\n\n".join(pages)
     if not text.strip():
         raise FileParseError("PDF 未提取到文字（可能是扫描件，需要 OCR）")
+    if total > max_pages:
+        text += f"\n\n……（共 {total} 页，仅解析前 {max_pages} 页）……"
     return text
 
 
@@ -244,6 +251,11 @@ def _extract_pptx(path: Path) -> str:
 # ---------------------------------------------------------------- 收尾
 
 def _clean(s: str) -> str:
+    # PostgreSQL 的 text 不接受 NUL：PDF 里嵌入的字体/流会带出 \x00，
+    # 一旦原样写库就是 DataError，任务重试三次后失败，用户只看到一直卡在抽取。
+    # 其它控制字符保留（表格对齐还会用到），只清掉这个致命字节。
+    if "\x00" in s:
+        s = s.replace("\x00", "")
     s = s.replace("\r\n", "\n").replace("\r", "\n")
     s = _TRAILING_WS.sub("\n", s)
     s = _MULTI_BLANK.sub("\n\n", s)

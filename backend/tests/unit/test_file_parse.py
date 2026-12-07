@@ -112,3 +112,12 @@ def test_truncates_long_text(tmp_path):
 def test_missing_file(tmp_path):
     with pytest.raises(FileParseError):
         extract_text(tmp_path / "nope.txt", ".txt")
+
+
+def test_strips_nul_bytes_that_postgres_rejects(tmp_path):
+    """PDF 里抽出的 \\x00 会让 PostgreSQL 报 DataError，抽取阶段就要清掉。"""
+    p = tmp_path / "nul.txt"
+    p.write_bytes("开头\x00中间\x00\x00结尾".encode("utf-8"))
+    text = extract_text(p, ".txt")
+    assert "\x00" not in text
+    assert text == "开头中间结尾"
