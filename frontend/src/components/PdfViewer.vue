@@ -316,6 +316,8 @@ async function load(): Promise<void> {
     setupObserver()
     rememberAnchor()
     ensureAround(0, 2)
+    // 阅读器（全屏遮罩）里默认展开目录；普通内联预览不动侧栏
+    if (props.inReader || fs.value) openOutlineOnOpen()
     const initial = Math.min(opened.pageCount - 1, Math.max(0, (props.initialPage || 1) - 1))
     const initialTop = Math.max(0, props.initialScrollTop || 0)
     const applyTop = () => {
@@ -734,6 +736,27 @@ function toggleSidebar(): void {
   void nextTick(() => onResize())
 }
 
+/**
+ * 打开阅读器/全屏时默认展开目录。
+ *
+ * 只在桌面端生效：手机上的侧栏是覆盖式抽屉，默认展开会直接盖住正文。
+ * 如果这份 PDF 没有目录，读完目录后自动收起，不白占一块空白。
+ */
+function openOutlineOnOpen(): void {
+  if (typeof window !== 'undefined' && window.matchMedia?.('(max-width: 860px)').matches) return
+  if (state.value !== 'ready' || sidebarOpen.value) return
+  sideTab.value = 'outline'
+  sidebarOpen.value = true
+  void nextTick(() => onResize())
+  void ensureOutline().then(() => {
+    if (sidebarOpen.value && sideTab.value === 'outline' && outlineLoaded.value && !flatOutline.value.length) {
+      sidebarOpen.value = false
+      thumbRun++
+      void nextTick(() => onResize())
+    }
+  })
+}
+
 function scrollToPage(i: number, smooth = true): void {
   const root = scrollEl.value
   const el = pageEls[i]
@@ -1077,6 +1100,9 @@ function setFs(v: boolean): void {
   if (!v) {
     sidebarOpen.value = false
     thumbRun++
+  } else {
+    // 进入全屏时默认展开目录（桌面端）
+    openOutlineOnOpen()
   }
   disposeBackLayer?.()
   disposeBackLayer = v ? pushBackLayer(() => {
