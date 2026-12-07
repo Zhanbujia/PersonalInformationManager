@@ -110,3 +110,22 @@ test('导入筛选分页在服务端执行，乱序响应不覆盖新分组', as
   assert.equal(store.importTasks[0].id, 'failed'); assert.equal(store.importSummary.total, 100)
   assert.match(urls[1], /status=failed/); assert.match(urls[1], /offset=10/)
 })
+
+test('上传进度按字节累计，并在上传中实时反映到批次状态', async () => {
+  const { store, client } = setup()
+  const files = [{ name: 'a', size: 100 }, { name: 'b', size: 300 }]
+  const seen = []
+  client.http.upload = async (path, form, signal, onProgress) => {
+    const cur = () => store.uploadBatch?.results[(store.uploadBatch.currentIndex || 1) - 1]
+    onProgress?.({ loaded: 40, total: 100 })
+    seen.push({ status: cur()?.status, loaded: cur()?.loaded, bytes: store.uploadBatch?.currentLoaded })
+    return { id: 'x' }
+  }
+  const batch = await store.uploadFiles(files, null)
+  assert.equal(batch.bytesTotal, 400)
+  assert.equal(batch.bytesDone, 400)
+  assert.deepEqual(seen, [
+    { status: 'uploading', loaded: 40, bytes: 40 },
+    { status: 'uploading', loaded: 40, bytes: 40 },
+  ])
+})

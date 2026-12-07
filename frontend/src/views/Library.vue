@@ -721,6 +721,16 @@ function reportUpload(batch: UploadBatch) {
 }
 
 const batchOpen = ref(false)
+const uploadProgressText = computed(() => {
+  const b = store.uploadBatch
+  if (!b) return '正在上传…'
+  const total = b.bytesTotal || 0
+  const done = (b.bytesDone || 0) + (b.currentLoaded || 0)
+  const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0
+  const index = b.currentIndex || 1
+  const count = b.currentCount || b.results.length || 0
+  return `正在上传 ${index}/${count} · ${pct}%`
+})
 /** 只有需要用户注意（失败/取消/进行中）时才占用一行；纯成功或纯重复只用 toast。 */
 const showBatchStrip = computed(() => {
   const b = store.uploadBatch
@@ -1637,7 +1647,7 @@ function cancelUploads() {
 
       <section v-if="showBatchStrip" class="batch-strip" :class="{ bad: !!store.uploadBatch?.failed }" role="status">
         <AppIcon :name="store.uploading ? 'upload' : 'check'" :size="14" />
-        <span class="batch-text">{{ store.uploading ? '正在上传…' : batchSummary }}</span>
+        <span class="batch-text">{{ store.uploading ? uploadProgressText : batchSummary }}</span>
         <div class="batch-actions">
           <button v-if="store.uploading" class="link danger" @click="cancelUploads">取消剩余</button>
           <button v-else class="link" @click="batchOpen = true">详情</button>
