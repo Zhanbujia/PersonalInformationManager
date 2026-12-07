@@ -3502,11 +3502,11 @@ function cancelUploads() {
   }
   .file-card {
     display: grid;
-    grid-template-columns: 38px minmax(0, 1fr) auto;
+    grid-template-columns: 38px minmax(0, 1fr);
     align-items: center;
     column-gap: 12px;
     row-gap: 2px;
-    padding: 12px;
+    padding: 12px 58px 12px 12px;
   }
   .file-card .file-badge {
     grid-row: 1 / span 2;
@@ -3525,16 +3525,38 @@ function cancelUploads() {
     font-size: 11.5px;
   }
   .file-card .file-status {
-    grid-column: 3;
-    grid-row: 1 / span 2;
+    grid-column: 2;
+    grid-row: 3;
+    justify-self: start;
     font-size: 11px;
-    text-align: right;
+    text-align: left;
   }
-  /* 触屏没有 hover：这个 0.42 透明度的全屏小方框会一直"半显"在卡片上，
-     看起来像未加载的图标。单击卡片已能预览、预览内也有全屏按钮，这里直接隐藏。 */
+  /* 触屏也想一点就全屏：常驻一个不透明的大按钮，不再依赖 hover。
+     放在右侧垂直居中，卡片右侧留出 padding，避免压住文字。 */
   .file-card .card-full,
   .file-row .row-full {
-    display: none;
+    display: grid;
+    position: absolute;
+    right: 10px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 40px;
+    height: 40px;
+    opacity: 1;
+    pointer-events: auto;
+    background: var(--surface);
+    border-color: var(--line);
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+  }
+  .file-card .card-full:active,
+  .file-row .row-full:active {
+    background: var(--green-soft);
+    color: var(--green);
+    border-color: var(--green);
+  }
+  .file-row {
+    position: relative;
+    padding-right: 58px;
   }
   .file-name {
     padding-right: 0;
@@ -3624,7 +3646,7 @@ function cancelUploads() {
     grid-template-columns: 30px minmax(0, 1fr);
     gap: 3px 10px;
     min-height: 58px;
-    padding: 11px 12px;
+    padding: 11px 58px 11px 12px;
   }
   .file-row .file-badge {
     grid-column: 1;
@@ -3638,9 +3660,6 @@ function cancelUploads() {
   }
   .file-row .file-meta:nth-child(3),
   .file-row .file-meta:nth-child(4) {
-    display: none;
-  }
-  .file-row .row-full {
     display: none;
   }
 
@@ -3865,7 +3884,8 @@ function cancelUploads() {
   .preview, .preview-mask, .rail, .rail-mask { animation: none; transition: none; }
 }
 @media (max-width: 420px) {
-  .file-card { padding: 10px; }
+  /* 右侧留出全屏按钮的位置，别压住标题 */
+  .file-card { padding: 10px 58px 10px 10px; }
 }
 
 /* ---------------- 多选与批量操作 ---------------- */
