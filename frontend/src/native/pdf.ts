@@ -216,6 +216,20 @@ async function openPdfjs(bytes: Uint8Array): Promise<PdfHandle> {
       try {
         const content = await p.getTextContent()
         if (isCurrent && !isCurrent()) return
+        // 文本层是透明的，字体只影响"透明文字的度量"，也就是选区和搜索高亮的位置。
+        // pdf.js 给的是 sans-serif/serif 这类泛型，浏览器会落到各平台默认字体
+        // （Windows 中文环境常是微软雅黑，行高 1.35），选区的背景框因此比实际
+        // 文字高出好几像素。这里换成度量稳定的具体字体，让选区贴合文字。
+        for (const style of Object.values(content.styles || {}) as any[]) {
+          const family = String(style?.fontFamily || '')
+          if (/^\s*sans-serif\s*$/i.test(family)) {
+            style.fontFamily = 'Arial, "Helvetica Neue", Helvetica, sans-serif'
+          } else if (/^\s*serif\s*$/i.test(family)) {
+            style.fontFamily = '"Times New Roman", Times, serif'
+          } else if (/^\s*monospace\s*$/i.test(family)) {
+            style.fontFamily = '"Courier New", Courier, monospace'
+          }
+        }
         // 先渲染到游离节点，再一次性替换：
         // 文本层是分片异步追加的，若直接写进可见容器，
         // 缩放时新旧两次渲染会交错，出现两套偏移的透明文字，
