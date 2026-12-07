@@ -137,19 +137,70 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
 }
 
 /** multipart 上传。不要手动设 Content-Type：浏览器要自己带 boundary。 */
-export async function apiUpload<T>(path: string, form: FormData, signal?: AbortSignal): Promise<T> {
-  let res: Response
-  try {
-    res = await fetch(`${getApiBase()}${path}`, {
+export interface UploadProgress {
+  loaded: number
+  total: number
+}
+
+/**
+ * 上传文件。用 XHR 而不是 fetch：fetch 拿不到上传字节进度，
+ * 而「导入状态」需要显示真实的上传百分比。
+ */
+export function apiUpload<T>(
+  path: string,
+  form: FormData,
+  signal?: AbortSignal,
+  onProgress?: (p: UploadProgress) => void,
+): Promise<T> {
+  if (typeof XMLHttpRequest === 'undefined') {
+    return fetch(`${getApiBase()}${path}`, {
       method: 'POST',
       body: form,
       headers: { ...authHeaders() },
       signal,
-    })
-  } catch (e) {
-    throw toNetworkError(e)
+    }).then((res) => handleResponse<T>(res))
   }
-  return handleResponse<T>(res)
+  return new Promise<T>((resolve, reject) => {
+    const xhr = new XMLHttpRequest()
+    xhr.open('POST', `${getApiBase()}${path}`)
+    for (const [k, v] of Object.entries(authHeaders())) xhr.setRequestHeader(k, v)
+    xhr.responseType = 'text'
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable) onProgress?.({ loaded: e.loaded, total: e.total })
+    }
+    xhr.onerror = () => reject(new ApiError(0, 'network', OFFLINE_MESSAGE))
+    xhr.ontimeout = () => reject(new ApiError(0, 'network', '上传超时，请检查网络'))
+    xhr.onabort = () => reject(new ApiError(0, 'aborted', '上传已取消'))
+    xhr.onload = () => {
+      const data = safeJson(xhr.responseText)
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve(data as T)
+        return
+      }
+      if (xhr.status === 401) {
+        setToken(null)
+        onUnauthorized?.()
+      }
+      reject(
+        new ApiError(
+          xhr.status,
+          String(data?.code || 'http_error'),
+          String(data?.message || `上传失败（${xhr.status}）`),
+          data,
+        ),
+      )
+    }
+    const abort = () => xhr.abort()
+    if (signal) {
+      if (signal.aborted) {
+        reject(new ApiError(0, 'aborted', '上传已取消'))
+        return
+      }
+      signal.addEventListener('abort', abort, { once: true })
+      xhr.addEventListener('loadend', () => signal.removeEventListener('abort', abort))
+    }
+    xhr.send(form)
+  })
 }
 
 /** 带鉴权取二进制字节（PDF 渲染等需要原始数据的场景）。 */
@@ -292,6 +343,6 @@ export const http = {
   patch: <T>(path: string, body?: unknown) =>
     api<T>(path, { method: 'PATCH', body: JSON.stringify(body) }),
   del: <T>(path: string) => api<T>(path, { method: 'DELETE' }),
-  upload: <T>(path: string, form: FormData, signal?: AbortSignal) =>
-    apiUpload<T>(path, form, signal),
+  upload: <T>(path: string, form: FormData, signal?: AbortSignal, onProgress?: (p: UploadProgress) => void) =>
+    apiUpload<T>(path, form, signal, onProgress),
 }

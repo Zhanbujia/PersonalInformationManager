@@ -17,11 +17,13 @@ function current(s: ReturnType<typeof capture>) {
     && (!sessions.isSessionCurrent || sessions.isSessionCurrent(s.central))
 }
 
-export type UploadOutcome = 'ok' | 'dup' | 'failed' | 'cancelled' | 'not attempted'
+export type UploadOutcome = 'ok' | 'dup' | 'failed' | 'cancelled' | 'not attempted' | 'uploading'
 export interface UploadResult {
   file: File
   status: UploadOutcome
   message: string
+  /** 单个文件已发送的字节数（上传中才有意义） */
+  loaded?: number
 }
 export interface UploadBatch {
   ok: number
@@ -34,6 +36,16 @@ export interface UploadBatch {
   /** 只上传不解析：批量重试时沿用同一意图 */
   skipAnalysis?: boolean
   refreshError?: string
+  /** 本批总字节数（用于整体进度） */
+  bytesTotal?: number
+  /** 已经处理完的文件字节数（成功/重复/失败/取消都算处理完） */
+  bytesDone?: number
+  /** 当前正在传第几个（1 基） */
+  currentIndex?: number
+  currentCount?: number
+  currentName?: string
+  currentLoaded?: number
+  currentTotal?: number
 }
 export type ImportFilter = 'active' | 'all' | 'failed'
 type ImportPage = ImportBoard & { total: number; limit: number; offset: number }
@@ -300,22 +312,43 @@ export const useLibraryStore = defineStore('library', {
       const session = capture()
       const skipAnalysis = !!options.skipAnalysis
       const batch: UploadBatch = { ok: 0, dup: 0, failed: 0, cancelled: 0, notAttempted: files.length,
-        collectionId, skipAnalysis, results: files.map(file => ({ file, status: 'not attempted', message: '尚未尝试' })) }
+        collectionId, skipAnalysis,
+        bytesTotal: files.reduce((n, f) => n + (f.size || 0), 0),
+        bytesDone: 0,
+        currentIndex: 0,
+        currentCount: files.length,
+        results: files.map(file => ({ file, status: 'not attempted', message: '等待上传' })) }
       const controller = new AbortController()
       uploadAbort = controller
       this.uploading = true
       uploadSessions.set(this, session)
       this.uploadBatch = batch
       try {
-        for (const result of batch.results) {
+        for (let index = 0; index < batch.results.length; index++) {
+          const result = batch.results[index]
           if (!current(session) || controller.signal.aborted) break
+          batch.currentIndex = index + 1
+          batch.currentName = result.file.name
+          batch.currentLoaded = 0
+          batch.currentTotal = result.file.size || 0
+          result.status = 'uploading'
+          result.message = '正在上传'
+          result.loaded = 0
+          if (this.uploadBatch) this.uploadBatch = { ...batch, results: batch.results.map(r => ({ ...r })) }
           try {
             sessions.assertSession?.(session.central)
             const form = new FormData()
             form.append('file', result.file)
             if (collectionId && collectionId !== 'uncategorized') form.append('collectionId', collectionId)
             if (skipAnalysis) form.append('skipAnalysis', 'true')
-            await http.upload<{ id: string }>('/items/upload', form, controller.signal)
+            await http.upload<{ id: string }>('/items/upload', form, controller.signal, ({ loaded }) => {
+              if (!current(session) || !this.uploadBatch) return
+              // 直接改响应式对象，省掉每个进度事件都复制整批结果
+              batch.currentLoaded = loaded
+              result.loaded = loaded
+              this.uploadBatch.currentLoaded = loaded
+              this.uploadBatch.results[index].loaded = loaded
+            })
             result.status = 'ok'
             result.message = skipAnalysis ? '已上传，未解析' : '已上传，等待后台解析'
             batch.ok++
@@ -335,7 +368,11 @@ export const useLibraryStore = defineStore('library', {
             }
           }
           batch.notAttempted--
-          if (current(session)) this.uploadBatch = { ...batch }
+          // 处理完的文件整体计入已完成字节，进度不会因为失败而倒退
+          batch.bytesDone = (batch.bytesDone || 0) + (result.file.size || 0)
+          batch.currentLoaded = 0
+          result.loaded = undefined
+          if (current(session)) this.uploadBatch = { ...batch, results: batch.results.map(r => ({ ...r })) }
           if (!current(session)) break
         }
         if (batch.notAttempted) {

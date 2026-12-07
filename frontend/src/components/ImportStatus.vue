@@ -14,6 +14,7 @@ import { ElMessage } from 'element-plus'
 import AppIcon from '@/components/AppIcon.vue'
 import Pager from '@/components/Pager.vue'
 import { useLibraryStore } from '@/stores/library'
+import type { UploadResult } from '@/stores/library'
 import type { ImportTask } from '@/types'
 
 const store = useLibraryStore()
@@ -32,6 +33,50 @@ const error = ref('')
 
 const summary = computed(() => store.importSummary)
 const activeCount = computed(() => summary.value?.active ?? 0)
+
+const uploading = computed(() => store.uploading && !!store.uploadBatch)
+const uploadBatch = computed(() => store.uploadBatch)
+const uploadRemaining = computed(() => {
+  const b = uploadBatch.value
+  if (!b) return 0
+  return b.results.filter(r => r.status === 'uploading' || r.status === 'not attempted').length
+})
+const busy = computed(() => uploading.value || activeCount.value > 0)
+const badgeCount = computed(() => activeCount.value + uploadRemaining.value)
+const uploadBytes = computed(() => {
+  const b = uploadBatch.value
+  const total = b?.bytesTotal ?? 0
+  const done = (b?.bytesDone ?? 0) + (b?.currentLoaded ?? 0)
+  return { done, total, percent: total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0 }
+})
+const uploadCounts = computed(() => {
+  const b = uploadBatch.value
+  if (!b) return { ok: 0, failed: 0, dup: 0, waiting: 0 }
+  return {
+    ok: b.ok,
+    failed: b.failed,
+    dup: b.dup,
+    waiting: b.results.filter(r => r.status === 'not attempted').length,
+  }
+})
+
+function filePercent(r: UploadResult): number {
+  if (r.status === 'ok' || r.status === 'dup' || r.status === 'failed' || r.status === 'cancelled') return 100
+  const total = r.file.size || 0
+  return total > 0 ? Math.min(100, Math.round(((r.loaded || 0) / total) * 100)) : 0
+}
+function uploadState(r: UploadResult): string {
+  if (r.status === 'uploading') {
+    const pct = filePercent(r)
+    // 字节发完但服务器还在落盘/算哈希，这时别显示 100% 让人以为卡住
+    return pct >= 100 ? '服务器确认中' : `${pct}%`
+  }
+  if (r.status === 'ok') return '已上传'
+  if (r.status === 'dup') return '重复，已跳过'
+  if (r.status === 'failed') return '失败'
+  if (r.status === 'cancelled') return '已取消'
+  return '等待上传'
+}
 
 const list = computed(() => store.importTasks)
 
@@ -194,16 +239,16 @@ function metricText(t: ImportTask) {
   <div class="import-status">
     <button
       class="import-trigger"
-      :class="{ busy: activeCount > 0 }"
+      :class="{ busy }"
       :aria-expanded="open"
-      title="查看每个文件的导入状态、进度与速度"
+      title="查看每个文件的上传与导入状态、进度和速度"
       @click="open = !open"
     >
       <AppIcon name="activity" :size="16" />
       <span class="label">导入状态</span>
-      <span v-if="activeCount > 0" class="pulse" aria-hidden="true" />
-      <span v-if="activeCount > 0" class="cnt" :aria-label="`${activeCount} 个文件正在导入`">
-        {{ activeCount }}
+      <span v-if="busy" class="pulse" aria-hidden="true" />
+      <span v-if="badgeCount > 0" class="cnt" :aria-label="`${badgeCount} 个文件正在处理`">
+        {{ badgeCount }}
       </span>
     </button>
 
@@ -214,7 +259,7 @@ function metricText(t: ImportTask) {
             <div>
               <h2>文件导入状态</h2>
               <p class="tiny muted">
-                每 2.5 秒自动刷新 · 进度按「抽取 → 分析 → 向量 → 关联」四个阶段推进
+                上传阶段也会实时显示进度 · 之后按「抽取 → 分析 → 向量 → 关联」四个阶段推进
               </p>
             </div>
             <button class="icon-btn sm" aria-label="关闭" @click="open = false">
@@ -224,6 +269,45 @@ function metricText(t: ImportTask) {
 
           <div class="panel-body">
             <p v-if="error" class="panel-error">{{ error }}（稍后自动重试）</p>
+
+            <!-- 上传阶段：文件还在往服务器传，此时服务器还没有记录，必须本地报进度 -->
+            <section v-if="uploading" class="upload-live" aria-label="文件上传进度">
+              <div class="ul-head">
+                <div class="ul-title">
+                  <span class="ul-dot" aria-hidden="true" />
+                  正在上传 {{ uploadBatch?.currentIndex || 1 }}/{{ uploadBatch?.currentCount || 0 }}
+                </div>
+                <div class="ul-bytes tiny tabular">
+                  {{ fmtSize(uploadBytes.done) }} / {{ fmtSize(uploadBytes.total) }} · {{ uploadBytes.percent }}%
+                </div>
+              </div>
+              <div class="ul-bar" role="progressbar" :aria-valuenow="uploadBytes.percent" aria-valuemin="0" aria-valuemax="100">
+                <span :style="{ width: `${uploadBytes.percent}%` }" />
+              </div>
+              <div class="ul-caption tiny muted">
+                <span v-if="uploadBatch?.currentName" class="ul-current" :title="uploadBatch.currentName">
+                  当前：{{ uploadBatch.currentName }}
+                </span>
+                <span v-if="uploadCounts.ok"> · 已传 {{ uploadCounts.ok }}</span>
+                <span v-if="uploadCounts.dup"> · 重复 {{ uploadCounts.dup }}</span>
+                <span v-if="uploadCounts.failed" class="bad"> · 失败 {{ uploadCounts.failed }}</span>
+                <span v-if="uploadCounts.waiting"> · 待传 {{ uploadCounts.waiting }}</span>
+              </div>
+              <ul class="ul-list">
+                <li
+                  v-for="(r, i) in uploadBatch?.results || []"
+                  :key="i"
+                  :class="{ cur: r.status === 'uploading', bad: r.status === 'failed', done: r.status === 'ok' }"
+                >
+                  <span class="ul-name" :title="r.file.name">{{ r.file.name }}</span>
+                  <span class="ul-size tiny muted">{{ fmtSize(r.file.size) }}</span>
+                  <span class="ul-state">{{ uploadState(r) }}</span>
+                  <span v-if="r.status === 'uploading'" class="ul-file-bar">
+                    <span :style="{ width: `${filePercent(r)}%` }" />
+                  </span>
+                </li>
+              </ul>
+            </section>
 
             <!-- 汇总 -->
             <section v-if="summary" class="overview">
@@ -490,6 +574,123 @@ function metricText(t: ImportTask) {
   background: var(--danger-soft);
   color: var(--danger);
   font-size: 12px;
+}
+
+/* ---------------- 上传中 ---------------- */
+.upload-live {
+  margin-bottom: 12px;
+  padding: 12px 13px;
+  border: 1px solid color-mix(in srgb, var(--green) 32%, var(--line));
+  border-radius: var(--r);
+  background: var(--green-soft, var(--surface-2));
+}
+.ul-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  align-items: baseline;
+  margin-bottom: 8px;
+}
+.ul-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.ul-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--green);
+  animation: ul-pulse 1.2s ease-in-out infinite;
+}
+@keyframes ul-pulse {
+  0%, 100% { opacity: 0.35; transform: scale(0.85); }
+  50% { opacity: 1; transform: scale(1); }
+}
+.ul-bytes {
+  color: var(--muted);
+}
+.ul-bar {
+  height: 6px;
+  border-radius: 99px;
+  background: var(--line);
+  overflow: hidden;
+}
+.ul-bar span {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, var(--green), var(--green-2));
+  transition: width 0.2s linear;
+}
+.ul-caption {
+  margin-top: 6px;
+  display: flex;
+  flex-wrap: wrap;
+}
+.ul-current {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ul-caption .bad {
+  color: var(--danger);
+}
+.ul-list {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 180px;
+  overflow: auto;
+}
+.ul-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 2px 8px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid transparent;
+  font-size: 12px;
+}
+.ul-list li.cur {
+  border-color: var(--line);
+}
+.ul-list li.bad .ul-state {
+  color: var(--danger);
+}
+.ul-list li.done .ul-state {
+  color: var(--green);
+}
+.ul-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink);
+}
+.ul-state {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.ul-file-bar {
+  grid-column: 1 / -1;
+  height: 3px;
+  border-radius: 99px;
+  background: var(--line);
+  overflow: hidden;
+}
+.ul-file-bar span {
+  display: block;
+  height: 100%;
+  background: var(--green);
+  transition: width 0.2s linear;
 }
 
 /* ---------------- 汇总 ---------------- */
