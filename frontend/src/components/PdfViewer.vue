@@ -261,6 +261,8 @@ let disposed = false
 let disposeBackLayer: (() => void) | null = null
 let thumbRun = 0
 let textGeneration = 0
+/** 每页文本层渲染序号：用于丢弃过期的异步结果 */
+const textRuns: Record<number, number> = {}
 let searchRun = 0
 let searchTimer = 0
 
@@ -460,6 +462,7 @@ function unload(i: number): void {
   if (!p) return
   p.request = (p.request ?? 0) + 1
   rendering.delete(i)
+  textRuns[i] = (textRuns[i] ?? 0) + 1
   p.status = 'idle'
   p.url = undefined
   const host = canvasHosts[i]
@@ -514,17 +517,38 @@ async function renderTextForPage(i: number): Promise<void> {
   const width = pageEls[i]?.getBoundingClientRect().width || 0
   if (width <= 0) return
   const gen = textGeneration
+  // 每页一个序号：慢的那次渲染回来时直接丢弃，避免新旧两套文字叠在一起。
+  const run = (textRuns[i] ?? 0) + 1
+  textRuns[i] = run
+  const stillCurrent = () =>
+    gen === textGeneration && textRuns[i] === run && handle === doc && !disposed
   try {
-    await doc.renderTextLayer?.(i, width, el, rotation.value)
-    if (gen !== textGeneration || handle !== doc) return
+    await doc.renderTextLayer?.(i, width, el, rotation.value, stillCurrent)
+    if (!stillCurrent()) return
     applySearchHighlight(i)
   } catch {
-    if (gen === textGeneration) el.replaceChildren()
+    if (stillCurrent()) el.replaceChildren()
   }
 }
 
-async function pageText(i: number): Promise<string> {
-  const cached = pageTexts.get(i)
+/**
+ * 缩放时立即把文本层的字号系数同步到新宽度，不等 300ms 后的重绘。
+ * 文本层是透明的：字号偏大/偏小不会看出来，但拖动选择时高亮框会和画面错位。
+ */
+function syncTextLayerScale(): void {
+  for (let i = 0; i < pageEls.length; i++) {
+    const el = textEls[i]
+    const pel = pageEls[i]
+    if (!el || !pel) continue
+    const baseScale = Number(el.dataset.pdfScale || 0)
+    const baseWidth = Number(el.dataset.pdfWidth || 0)
+    const width = pel.getBoundingClientRect().width
+    if (!(baseScale > 0) || !(baseWidth > 0) || !(width > 0)) continue
+    el.style.setProperty('--scale-factor', String((baseScale * width) / baseWidth))
+  }
+}
+
+async function pageText(i: number): Promise<string> {  const cached = pageTexts.get(i)
   if (cached !== undefined) return cached
   const doc = handle
   if (!doc) return ''
@@ -972,6 +996,7 @@ function applyScale(ns: number, anchor?: { x: number; y: number }): void {
     if (disposed || current !== generation || scrollEl.value !== el || scale.value !== ns) return
     el.scrollLeft = Math.max(0, rx * el.clientWidth * ns - cx)
     el.scrollTop = Math.max(0, ry * el.scrollHeight - cy)
+    syncTextLayerScale()
     // 缩放使用手势锚点；将结果作为随后清晰度重绘的阅读锚点。
     restoring = false
     rememberAnchor()
@@ -1539,19 +1564,39 @@ watch(() => [props.fileId, props.srcPath], () => {
 .pdfv-text-layer {
   position: absolute;
   inset: 0;
+  /* pdf.js 会写死 px 宽高；强制跟随页面盒子，缩放时百分比坐标才不会缩到一角 */
+  width: 100% !important;
+  height: 100% !important;
   z-index: 1;
   overflow: hidden;
   line-height: 1;
+  text-align: initial;
+  text-size-adjust: none;
+  -webkit-text-size-adjust: none;
+  transform-origin: 0 0;
+  forced-color-adjust: none;
+  caret-color: CanvasText;
   pointer-events: none;
   user-select: text;
 }
-.pdfv-text-layer :deep(span) {
+.pdfv-text-layer :deep(span),
+.pdfv-text-layer :deep(br) {
   position: absolute;
   white-space: pre;
   transform-origin: 0% 0%;
   pointer-events: auto;
   color: transparent;
   -webkit-text-fill-color: transparent;
+  cursor: text;
+}
+/* pdf.js 用 markedContent 包住带标签的内容：它只是定位锚点，不能参与布局 */
+.pdfv-text-layer :deep(span.markedContent) {
+  top: 0;
+  height: 0;
+}
+.pdfv-text-layer :deep(span[role='img']) {
+  user-select: none;
+  pointer-events: none;
 }
 .pdfv-text-layer :deep(::selection) {
   background: rgba(37, 99, 235, 0.35);
