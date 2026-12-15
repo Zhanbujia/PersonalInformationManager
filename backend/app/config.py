@@ -56,6 +56,13 @@ class Settings(BaseSettings):
     jwt_alg: str = "HS256"
     jwt_ttl_hours: int = 24 * 7
     min_password_length: int = 8
+    # 是否开放自助注册。自用实例建议设为 false（只允许已有账号登录）；
+    # 给别人部署用的模板保持 true，部署后第一个人就能注册。
+    allow_registration: bool = True
+    # 登录/注册的限流：同一来源 IP 在窗口内最多尝试次数，防止撞库与批量注册。
+    # 设为 0 表示关闭（仅在反向代理已限流时使用）。
+    auth_rate_limit: int = 20
+    auth_rate_window_seconds: int = 300
 
     # ---------- 模型 ----------
     # 任何 OpenAI 兼容网关都能用：填好 base_url + api_key + 模型名即可。

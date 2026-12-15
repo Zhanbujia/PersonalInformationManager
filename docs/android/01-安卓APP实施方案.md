@@ -760,7 +760,7 @@ Docker Hub 在该网络持续超时，改用**原生部署**（更省内存，�
 
 数据迁移：`pg_dump --data-only` 一致性快照 + SHA256 校验，云端重建 schema 后导入 43 账号 / 105 记录 / 3539 文本块 / 79 分析 / 3 待办，原始文件 68 个 140MB 同步完成，表 owner 均为 `pim_owner`（FORCE RLS 生效）。
 
-**已通验证（2026-11-03 14:22，公网侧）**：安全组放开 443 后，从外网用真实证书校验通过——`https://your-domain.com/api/health` 返回 `db:true`；模拟手机壳 Origin 的预检返回 `access-control-allow-origin: https://localhost`；注册、上传、下载内容一致、SSE 逐字流式全部通过。联调产生的临时账号已删除。
+**已通验证（2026-11-03 14:22，公网侧）**：安全组放开 443 后，从外网用真实证书校验通过——`https://<your-domain>/api/health` 返回 `db:true`；模拟手机壳 Origin 的预检返回 `access-control-allow-origin: https://localhost`；注册、上传、下载内容一致、SSE 逐字流式全部通过。联调产生的临时账号已删除。
 
 **待办**：当前用 `sslip.io` 临时域名过渡，长期应换自有域名并按规定完成备案；备份目前只在本机同盘，需再加一份异机副本；embedding 未单独配置，语义检索暂降级为关键词。
 
@@ -900,7 +900,7 @@ PDF 在原生逐页渲染失败时也可从保留字节降级 pdf.js；放大及
 
 核查结论：Web 版（桌面端）后端早已在远程且与本地一致，只有前端静态文件还是旧版本；同时发现后台入库 worker 已停止并被 disable。
 
-- 远程结构：`https://your-domain.com` → Nginx 443，静态根 `/var/www/shisui`，`/api/` 反代 `127.0.0.1:8000`；`pim-api` active，`/api/health` 返回 `{"status":"ok","db":true}`。
+- 远程结构：`https://<your-domain>` → Nginx 443，静态根 `/var/www/shisui`，`/api/` 反代 `127.0.0.1:8000`；`pim-api` active，`/api/health` 返回 `{"status":"ok","db":true}`。
 - 后端一致性：`items.py`、`office_convert.py`、`fileparse.py`、`main.py` 的 SHA-256 与本地逐个一致，说明多格式预览等能力已上线。实际导入路径为 venv 的 `site-packages/app`，`/opt/personal-memory/app` 是另一份陈旧副本。
 - 前端差异：公网 `index.html` 原引用 `assets/index-CH--aInF.js`（11-03 20:08，改造前界面），本地新构建为 `index-DzJVJp_h.js`。
 - 发布：打包 `dist` → sha256 校验 → 备份现网到 `/opt/personal-memory/releases/www-20261105T094711.tar.gz` → `rsync -a --delete` 覆盖 → `root:www-data 750/640`。公网已返回新入口，`Ask` chunk 200 且 MIME 正常，API 健康不变。
@@ -913,7 +913,7 @@ PDF 在原生逐页渲染失败时也可从保留字节降级 pdf.js；放大及
 
 ### 16.14 域名现状与过渡处理（2026-11-05）
 
-`your-domain.com` 不是自有域名，而是 sslip.io 的免费通配解析：把 IP 的点换成横线，本质仍是 IP。优点零成本、可直接签发证书；缺点是难记、无品牌，且大陆服务器用未备案域名对外提供网页服务不属于长期合规方案。
+`<your-domain>` 不是自有域名，而是 sslip.io 的免费通配解析：把 IP 的点换成横线，本质仍是 IP。优点零成本、可直接签发证书；缺点是难记、无品牌，且大陆服务器用未备案域名对外提供网页服务不属于长期合规方案。
 
 本轮决定先过渡，不改域名，先让产品里不再把它当门面：
 
@@ -925,7 +925,7 @@ PDF 在原生逐页渲染失败时也可从保留字节降级 pdf.js；放大及
 未来换域名的完整清单（需先买域名并在阿里云完成 ICP 备案）：
 
 1. 域名实名 + 阿里云备案（服务器包年包月、备案服务号、幕布/APP 核验，约 7–20 个工作日）。
-2. DNS 加 A 记录指向 `203.0.113.10`；安全组保持 80/443。
+2. DNS 加 A 记录指向 `<your-server-ip>`；安全组保持 80/443。
 3. `certbot --nginx -d 新域名` 签证书；Nginx `server_name` 改为新域名，保留旧 `sslip.io` 的 301 跳转与旧证书，避免已装 APK 失效。
 4. 前端 `src/api/endpoint.ts` 的 `DEFAULT_REMOTE_HOST` 改为新域名，重新构建 APK（建议同时保留旧域名可用）。
 5. 回归：HTTPS、`/api/health`、登录、SSE、上传、下载与证书续期。

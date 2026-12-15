@@ -5,6 +5,7 @@ import base64
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import secrets
 import subprocess
@@ -14,8 +15,23 @@ from urllib.parse import urlsplit
 import ipaddress
 
 ROOT = Path(__file__).resolve().parents[1]
-SSH = ["ssh", "-i", "C:/Users/you/Downloads/your-key.pem", "-o", "BatchMode=yes",
-       "-o", "IdentitiesOnly=yes", "-o", "StrictHostKeyChecking=yes", "admin@203.0.113.10"]
+
+
+def ssh_command() -> list[str]:
+    """SSH 目标从环境变量读取，仓库里不写死任何人的主机名、账号或私钥路径。
+
+    SHISUI_SSH_HOST  目标主机（IP 或域名），必填
+    SHISUI_SSH_USER  登录用户，默认 admin
+    SHISUI_SSH_KEY   私钥文件路径，必填
+    """
+    host = os.environ.get("SHISUI_SSH_HOST", "").strip()
+    user = os.environ.get("SHISUI_SSH_USER", "admin").strip() or "admin"
+    key = os.environ.get("SHISUI_SSH_KEY", "").strip()
+    missing = [name for name, value in (("SHISUI_SSH_HOST", host), ("SHISUI_SSH_KEY", key)) if not value]
+    if missing:
+        raise SystemExit("缺少环境变量：" + "、".join(missing) + "（例：SHISUI_SSH_HOST=your-server-ip SHISUI_SSH_KEY=~/.ssh/your-key.pem）")
+    return ["ssh", "-i", str(Path(key).expanduser()), "-o", "BatchMode=yes",
+            "-o", "IdentitiesOnly=yes", "-o", "StrictHostKeyChecking=yes", f"{user}@{host}"]
 ALLOWED = {
     "LLM_PROVIDER", "LLM_BASE_URL", "LLM_API_KEY", "LLM_TIMEOUT", "LLM_MAX_RETRIES",
     "LLM_MAX_TOKENS", "LLM_STRUCTURED_METHOD", "FAST_MODEL", "STRONG_MODEL",
@@ -88,7 +104,7 @@ manifest={str(f.relative_to(release)):__import__("hashlib").sha256(f.read_bytes(
 print("已安全暂存生产代码和受限配置；release="+p["release"])
 '''
     import shlex
-    result = subprocess.run(SSH + ["sudo -n python3 -c " + shlex.quote(remote)],
+    result = subprocess.run(ssh_command() + ["sudo -n python3 -c " + shlex.quote(remote)],
                             input=json.dumps(payload).encode(), check=True)
     print("归档文件数:", len(contents), "归档SHA256:", hashlib.sha256(archive.getvalue()).hexdigest())
 

@@ -7,8 +7,8 @@
 
 | 用途 | 地址 | 认证 |
 |---|---|---|
-| 图谱界面 | https://gitnexus.your-domain.com/ | Basic auth，用户名 `gitnexus`，口令见服务器 `/root/.gitnexus-ui-password` |
-| MCP（给 agent 用） | https://gitnexus.your-domain.com/api/mcp | Bearer token，见服务器 `/etc/gitnexus/mcp.env` |
+| 图谱界面 | https://gitnexus.<your-domain>/ | Basic auth，用户名 `gitnexus`，口令见服务器 `/root/.gitnexus-ui-password` |
+| MCP（给 agent 用） | https://gitnexus.<your-domain>/api/mcp | Bearer token，见服务器 `/etc/gitnexus/mcp.env` |
 
 MCP 已登记在 `~/.workbuddy/mcp.json`（`streamableHttp` + Authorization 头），工具为**只读**（`GITNEXUS_MCP_READ_ONLY=1`）：`context / impact / trace / query / detect_changes / rename / cypher…` 共 17 个。
 
@@ -46,6 +46,12 @@ MemoryHigh=320M / MemoryMax=384M / OOMScoreAdjust=600
 ```
 
 服务器索引约 54 MB（`--skip-fts`，未生成向量），仓库在 `/opt/gitnexus/repo`，服务用户 `gitnexus`，只监听 `127.0.0.1:4747`，由 nginx 反代。
+
+## UI 后端地址补丁（重要）
+
+前端包把后端写死成 `http://localhost:4747`，直接反代会在浏览器里停在"启动本地服务器"页（HTTPS 页面请求 http://localhost 属于混合内容，被浏览器拦掉）。
+部署时已把 `web/assets/*.js` 里的 `http://localhost:4747` 替换为同源 `https://gitnexus.<your-domain>`，备份为 `*.orig`；`gn on/restart/reindex` 会自动重打补丁，所以升级 npm 包后也不用手工修。
+若页面仍停在启动引导：`Ctrl+Shift+R` 强刷（文件名没变，普通刷新可能命中缓存）。
 
 ## 已知限制（2026-12-08 实测）
 

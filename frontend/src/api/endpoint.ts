@@ -13,8 +13,13 @@
 
 const KEY = 'pim.apiBase'
 
-/** 云端默认地址：原生壳新装/清数据后预填，免得每次手输。仅作默认值，用户仍可改。 */
-export const DEFAULT_REMOTE_HOST = 'your-domain.com'
+/**
+ * 默认服务器地址：构建时用 VITE_DEFAULT_HOST 注入（如 your-domain.com）。
+ *
+ * 留空表示不预置任何地址 —— 原生壳首次打开会直接展开输入框，让使用者填自己的服务器。
+ * 不要把某个人的生产域名写死进仓库：项目被 fork / 做成模板后，所有构建都会指向那一台机器。
+ */
+export const DEFAULT_REMOTE_HOST = (import.meta.env.VITE_DEFAULT_HOST ?? '').trim()
 const ENV_BASE = (import.meta.env.VITE_API_BASE ?? '/api').replace(/\/$/, '')
 
 /** 当前生效的 API 基址（每次请求都读，切服务器后无需刷新页面） */
