@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300">
+<g stroke="#30343b" stroke-linejoin="round" stroke-width="1.8">
+<path fill="#46649e" stroke="none" d="m48 75 225-25 27 206-226 21z"/><path fill="#ed704d" stroke="none" d="m163 23 195 31-22 202-199-25z"/>
+<path fill="#f5e9ce" d="m78 54 201 28-25 183-200-27z"/><path fill="none" stroke="#a5967d" stroke-width=".7" d="m86 70 177 25-21 152-174-25z"/>
+<path fill="#f5d767" d="m122 137 48-40 62 29-5 79-70 22-50-37z"/><path fill="#56897a" d="m110 182 36-42 31 51 47-39 8 65-73 11z"/><circle cx="197" cy="129" r="13" fill="#ed704d"/>
+<path fill="#ede3ce" d="m239 137 105-24 23 120-104 25z"/><path stroke="#4869a7" stroke-width="1.2" fill="none" d="m254 155 76-17m-72 30 62-14m-59 29 73-17m-70 29 60-14m-57 28 72-16m-67 28 47-11"/>
+<path fill="#f5d767" d="m39 31 65 11-6 39-68-12z"/><text x="47" y="60" font-family="Segoe Print, Bradley Hand, cursive" font-style="italic" stroke="none" fill="#30343b" font-size="17">PLAY!</text>
+<g transform="rotate(25 304 67)"><path fill="#527bb8" d="m295 21 11 1 3 94-6 19-7-19z"/><path fill="#e4c89b" d="m297 116 12 0-6 19z"/><path fill="#ee9d75" d="m311 30 10-1 10 81-4 20-9-18z"/><path fill="#e4c89b" d="m318 112 13-2-4 20z"/></g>
+<path fill="none" stroke="#30343b" stroke-width="3" d="m28 236 49-5m-43 14 53-6m-45 15 38-5"/><path fill="#f5d767" d="m306 243 18-8 12 14-4 17-19 5-14-15z"/>
+<path fill="none" d="m313 253 6 5 8-13m-202 8 89 12m-83-7 74 9"/>
+<text x="150" y="62" font-family="Segoe Print, Bradley Hand, cursive" font-style="italic" font-size="18" fill="#30343b" stroke="none" transform="rotate(8 150 62)">make a little mess.</text>
+</g>
+</svg>

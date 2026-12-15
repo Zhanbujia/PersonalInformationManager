@@ -3,11 +3,16 @@ import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import AppIcon from '@/components/AppIcon.vue'
+import ThemeArtwork from '@/components/ThemeArtwork.vue'
+import { useThemeStore } from '@/stores/theme'
+import { themeRegistry } from '@/theme'
 import { useAuthStore } from '@/stores/auth'
 import { useItemsStore } from '@/stores/items'
 import { useOverviewStore } from '@/stores/overview'
 import { captureTodosSession, isTodosSessionCurrent, useTodosStore } from '@/stores/todos'
 
+const theme = useThemeStore()
+const themeName = computed(() => themeRegistry.get(theme.themeId).name)
 const auth = useAuthStore()
 const overview = useOverviewStore()
 const todos = useTodosStore()
@@ -132,11 +137,13 @@ onMounted(() => {
 <template>
   <div class="page today">
     <!-- Hero -->
-    <section class="card card-pad hero">
+    <section class="card card-pad hero workspace-hero">
+      <div class="hero-illustration" aria-hidden="true"><ThemeArtwork /></div>
       <div class="hero-top">
         <div>
           <div class="tiny muted">{{ dateLine }}</div>
-          <h2 class="hero-title">{{ greeting }}<template v-if="who">，{{ who }}</template></h2>
+          <h2 class="hero-title"><span>{{ greeting }}</span><template v-if="who">，{{ who }}</template></h2>
+          <span class="hero-stamp" aria-hidden="true">{{ themeName }}</span>
           <p>把今天想到的、看到的先收进来，整理是后台的事。</p>
         </div>
         <button class="btn primary" @click="router.push({ name: 'capture' })">
@@ -144,7 +151,8 @@ onMounted(() => {
         </button>
       </div>
 
-      <div class="quick">
+      <div class="quick journal-slot">
+        <span class="journal-tape" aria-hidden="true"></span>
         <input
           v-model="draft"
           class="input"
@@ -417,7 +425,7 @@ onMounted(() => {
 .check {
   width: 18px;
   height: 18px;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   border: 1.5px solid var(--line-2);
   margin-top: 3px;
   flex-shrink: 0;
@@ -461,7 +469,7 @@ onMounted(() => {
   padding: 9px 0;
   border-bottom: 1px solid var(--line);
   cursor: pointer;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
 }
 .rec:hover .rec-title {
   color: var(--green);
@@ -469,7 +477,7 @@ onMounted(() => {
 .rec-ico {
   width: 30px;
   height: 30px;
-  border-radius: 8px;
+  border-radius: var(--r-sm);
   flex-shrink: 0;
   background: var(--green-soft);
   color: var(--green);
@@ -597,7 +605,7 @@ onMounted(() => {
     width: 44px;
     height: 44px;
     margin-top: 0;
-    border-radius: 8px;
+    border-radius: var(--r-sm);
   }
   .todo-main {
     min-width: 0;
@@ -618,7 +626,7 @@ onMounted(() => {
 .todo-overdue-note {
   margin: 0 16px 10px;
   padding: 7px 10px;
-  border-radius: 8px;
+  border-radius: var(--r-sm);
   background: var(--danger-soft);
   color: var(--danger);
   font-size: 12px;

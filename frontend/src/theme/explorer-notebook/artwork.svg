@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300">
+<g stroke="#507c8b" stroke-width="1.2" stroke-linejoin="round"><path fill="#cfdfdc" d="m39 70 113-28 101 25 112-29-4 193-110 31-104-24-113 24z"/><path fill="#dae5df" d="m152 42-5 196 104 24 2-195z"/><path d="m152 42-5 196m106-171-2 195" fill="none" stroke-dasharray="4 5"/>
+<g fill="none" stroke="#8ca9a6" stroke-width=".8"><path d="M49 144q18-75 64-48t34 88q-36 52-69 34t-29-74zm13-4q19-55 48-31t26 62q-21 47-50 35t-24-66zm16 0q19-35 32-13t12 42q-16 27-29 16t-15-45M268 106q61-58 79-9t-36 81q-38 22-45-6t2-66zm14 8q41-41 49-16t-25 57q-26 13-26-8t2-33"/></g>
+<path fill="none" stroke="#b66346" stroke-width="2" stroke-dasharray="5 5" d="M81 211q38-14 36-55t61-6q40 12 53-28t72-28"/>
+<circle cx="82" cy="211" r="5" fill="#b66346" stroke="#f5edd2"/><circle cx="231" cy="122" r="5" fill="#b66346" stroke="#f5edd2"/><path fill="#b66346" stroke="#f6ebcb" d="m300 78q-12 0-12 11 0 9 12 21 13-14 13-21 0-11-13-11z"/><circle cx="300" cy="89" r="4" fill="#e7d295" stroke="none"/>
+<g transform="translate(191 97)"><circle r="33" fill="#eef0da"/><circle r="27" fill="none" stroke="#96afb0"/><path d="m0-23 8 23-8 22-8-22z" fill="#b45e43"/><path d="m0-23 0 45-8-22z" fill="#e7d6a1"/><path d="M-37 0h9m28-37v9m37 28h-9M0 37v-9"/><text y="-41" x="-4" fill="#386271" stroke="none" font-family="Consolas,monospace" font-size="12">N</text></g>
+<g transform="rotate(-8 285 230)"><path fill="#f5ebce" d="m223 203 128-1 1 50-129 2z"/><path d="m232 219 54 0m-54 12 78 0m-78 12 44 0"/><text x="291" y="224" fill="#a45137" stroke="none" font-family="Consolas,monospace" font-size="13">LOG 06</text></g>
+<path fill="#d6b878" stroke="none" opacity=".8" d="m49 48 58-10 5 22-59 12zm255 186 43-10 5 19-45 9z"/>
+<path d="m47 279 79 0m-79-4v8m39-8v8m40-8v8"/><text x="146" y="284" fill="#547b84" stroke="none" font-family="Segoe Print, Bradley Hand, cursive" font-style="italic" font-size="15">follow your curiosity.</text>
+</g>
+</svg>

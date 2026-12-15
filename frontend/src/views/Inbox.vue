@@ -507,7 +507,7 @@ async function onReanalyze(id: string) {
   gap: 2px;
   padding: 3px;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--r);
   background: var(--surface);
 }
 .view-btn {
@@ -516,7 +516,7 @@ async function onReanalyze(id: string) {
   width: 30px;
   height: 28px;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--r-sm);
   background: transparent;
   color: var(--muted);
 }
@@ -572,7 +572,7 @@ async function onReanalyze(id: string) {
   align-items: flex-start;
   justify-content: flex-end;
   padding: 78px 24px 24px;
-  background: rgba(15, 23, 42, 0.34);
+  background: var(--overlay);
 }
 .note-drawer {
   display: flex;
@@ -582,9 +582,9 @@ async function onReanalyze(id: string) {
   max-height: calc(100vh - 102px);
   overflow: hidden;
   border: 1px solid var(--line);
-  border-radius: 16px;
+  border-radius: var(--r-lg);
   background: var(--surface);
-  box-shadow: 0 24px 64px -24px rgba(15, 23, 42, 0.42);
+  box-shadow: var(--control-shadow);
 }
 .note-drawer-head {
   display: flex;
@@ -622,8 +622,8 @@ async function onReanalyze(id: string) {
   color: var(--gold);
 }
 .drawer-kind.kind-link {
-  background: #eaf0f7;
-  color: #5578a3;
+  background: var(--kind-link-soft);
+  color: var(--kind-link);
 }
 .drawer-kind.kind-todo {
   background: var(--warn-soft);
@@ -652,7 +652,7 @@ async function onReanalyze(id: string) {
   overscroll-behavior: contain;
 }
 :global([data-theme='dark']) .drawer-kind.kind-link {
-  background: #1e2c3a;
+  background: var(--kind-link-soft);
 }
 .drawer-enter-active,
 .drawer-leave-active {
@@ -720,7 +720,7 @@ async function onReanalyze(id: string) {
     grid-template-columns: 1fr;
   }
 }
-.load-error, .detail-loading { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 12px; margin-bottom: 12px; background: var(--surface-2); border-radius: 10px; }
+.load-error, .detail-loading { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 12px; margin-bottom: 12px; background: var(--surface-2); border-radius: var(--r); }
 .load-error { color: var(--warn); }
 .note-drawer-mask { overscroll-behavior: contain; }
 .note-drawer-head .icon-btn { flex-shrink: 0; }

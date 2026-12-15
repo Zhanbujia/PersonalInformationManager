@@ -2339,7 +2339,7 @@ function cancelUploads() {
   border: none;
   background: none;
   padding: 7px 9px;
-  border-radius: 7px;
+  border-radius: var(--r-sm);
   cursor: pointer;
   color: var(--text);
   font-size: 13px;
@@ -2422,7 +2422,7 @@ function cancelUploads() {
   color: var(--muted);
   cursor: pointer;
   padding: 2px 4px;
-  border-radius: 4px;
+  border-radius: var(--r-sm);
 }
 .mini:hover {
   background: var(--hover);
@@ -2436,7 +2436,7 @@ function cancelUploads() {
   width: 26px;
   height: 26px;
   padding: 0;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
 }
 .mini.more:hover {
   color: var(--ink);
@@ -2478,7 +2478,7 @@ function cancelUploads() {
 }
 .folder-name .tiny {
   background: var(--surface-2);
-  border-radius: 20px;
+  border-radius: var(--r-lg);
   padding: 1px 7px;
   font-weight: 400;
 }
@@ -2601,7 +2601,7 @@ function cancelUploads() {
   height: 25px;
   padding: 0;
   border: 1px solid var(--line);
-  border-radius: 7px;
+  border-radius: var(--r-sm);
   background: var(--surface);
   color: var(--muted);
   cursor: pointer;
@@ -2679,7 +2679,7 @@ function cancelUploads() {
 .file-badge {
   width: 34px;
   height: 34px;
-  border-radius: 8px;
+  border-radius: var(--r-sm);
   display: grid;
   place-items: center;
   font-size: 10px;
@@ -2692,7 +2692,7 @@ function cancelUploads() {
   width: 26px;
   height: 26px;
   font-size: 9px;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
 }
 .file-badge.pdf { background: #b4453a; }
 .file-badge.doc { background: #2f5fa8; }
@@ -2705,7 +2705,7 @@ function cancelUploads() {
   position: fixed;
   inset: 0;
   z-index: 1014;
-  background: rgba(15, 23, 42, 0.34);
+  background: var(--overlay);
   animation: preview-mask-in 0.16s ease-out;
 }
 @keyframes preview-mask-in {
@@ -2729,8 +2729,8 @@ function cancelUploads() {
   gap: 8px;
   padding: 14px;
   overflow: hidden;
-  border-radius: 14px;
-  box-shadow: 0 18px 48px -18px rgba(15, 23, 42, 0.35);
+  border-radius: var(--r);
+  box-shadow: var(--control-shadow);
   animation: preview-in 0.16s ease-out;
 }
 @keyframes preview-in {
@@ -2778,7 +2778,7 @@ function cancelUploads() {
   height: 27px;
   padding: 0 5px 0 6px;
   border: 1px solid transparent;
-  border-radius: 7px;
+  border-radius: var(--r-sm);
   color: var(--muted);
   font-size: 10.5px;
   cursor: pointer;
@@ -2814,7 +2814,7 @@ function cancelUploads() {
   height: 16px;
   padding: 0;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--r-sm);
   background: transparent;
   color: inherit;
   cursor: pointer;
@@ -2832,7 +2832,7 @@ function cancelUploads() {
   height: 25px;
   padding: 0 6px;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   background: var(--surface);
   color: var(--muted);
   font: inherit;
@@ -2870,7 +2870,7 @@ function cancelUploads() {
 }
 .preview-actions select {
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--r-sm);
   padding: 5px 8px;
   background: var(--surface);
   color: var(--ink);
@@ -2880,7 +2880,7 @@ function cancelUploads() {
 .parse-error {
   background: var(--warn-soft);
   color: var(--warn);
-  border-radius: 8px;
+  border-radius: var(--r-sm);
   padding: 8px 10px;
   font-size: 12px;
   line-height: 1.6;
@@ -2908,7 +2908,7 @@ function cancelUploads() {
   width: 100%;
   resize: vertical;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--r);
   padding: 14px;
   background: var(--surface-2);
   color: var(--ink);
@@ -2945,7 +2945,7 @@ function cancelUploads() {
 .reader-mask {
   position: fixed;
   inset: 0;
-  background: rgba(20, 26, 22, 0.5);
+  background: var(--overlay);
   z-index: 1040;
 }
 .reader {
@@ -2984,7 +2984,7 @@ function cancelUploads() {
   max-width: 220px;
   padding: 0 8px;
   border-color: transparent;
-  border-radius: 8px;
+  border-radius: var(--r-sm);
   background: color-mix(in srgb, var(--ink) 4%, transparent);
   color: var(--ink-2);
   font-size: 11px;
@@ -2999,7 +2999,7 @@ function cancelUploads() {
   background: var(--surface);
   color: var(--ink);
   font-weight: 600;
-  box-shadow: inset 0 2px 0 var(--green), 0 1px 2px rgba(15, 23, 42, 0.06);
+  box-shadow: inset 0 2px 0 var(--green), var(--control-shadow);
 }
 .reader-tabs .preview-tab.on .tab-ext {
   color: var(--green);
@@ -3023,7 +3023,7 @@ function cancelUploads() {
   height: 28px;
   padding: 0;
   border: 1px solid var(--line);
-  border-radius: 7px;
+  border-radius: var(--r-sm);
   background: var(--surface);
   color: var(--muted);
   cursor: pointer;
@@ -3046,9 +3046,9 @@ function cancelUploads() {
   max-height: min(420px, 70vh);
   overflow: hidden;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--r);
   background: var(--surface);
-  box-shadow: 0 18px 48px -20px rgba(15, 23, 42, 0.4);
+  box-shadow: var(--control-shadow);
 }
 .reader-add-search {
   display: flex;
@@ -3080,7 +3080,7 @@ function cancelUploads() {
   width: 100%;
   padding: 7px 8px;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--r-sm);
   background: none;
   color: var(--ink);
   text-align: left;
@@ -3111,7 +3111,7 @@ function cancelUploads() {
   flex-shrink: 0;
   height: 26px;
   padding: 2px;
-  border-radius: 8px;
+  border-radius: var(--r-sm);
   background: var(--surface-2);
   gap: 2px;
 }
@@ -3119,7 +3119,7 @@ function cancelUploads() {
   height: 22px;
   padding: 0 10px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   background: transparent;
   color: var(--muted);
   font-size: 11px;
@@ -3131,7 +3131,7 @@ function cancelUploads() {
   background: var(--surface);
   color: var(--ink);
   font-weight: 600;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+  box-shadow: var(--control-shadow);
 }
 .reader-meta {
   flex-shrink: 0;
@@ -3207,7 +3207,7 @@ function cancelUploads() {
   display: inline-flex;
   flex-shrink: 0;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--r-sm);
   overflow: hidden;
   background: var(--surface);
 }
@@ -3225,7 +3225,7 @@ function cancelUploads() {
 }
 .mode-switch button.on {
   background: var(--green);
-  color: var(--forest-ink);
+  color: var(--on-primary);
 }
 .original-frame {
   display: block;
@@ -3254,7 +3254,7 @@ function cancelUploads() {
 .summary-mask {
   position: fixed;
   inset: 0;
-  background: rgba(20, 26, 22, 0.32);
+  background: var(--overlay);
   display: flex;
   justify-content: flex-end;
   z-index: 1050;
@@ -3268,7 +3268,7 @@ function cancelUploads() {
   flex-direction: column;
   padding: 18px;
   gap: 12px;
-  box-shadow: -8px 0 30px rgba(0, 0, 0, 0.12);
+  box-shadow: var(--control-shadow);
 }
 .summary-head {
   display: flex;
@@ -3286,7 +3286,7 @@ function cancelUploads() {
 .badge {
   font-size: 10.5px;
   padding: 2px 7px;
-  border-radius: 20px;
+  border-radius: var(--r-lg);
 }
 .badge.stale {
   background: var(--warn-soft);
@@ -3307,7 +3307,7 @@ function cancelUploads() {
   font-size: 12px;
   background: var(--accent-soft);
   color: var(--accent);
-  border-radius: 20px;
+  border-radius: var(--r-lg);
   padding: 3px 10px;
 }
 .summary-foot {
@@ -3356,7 +3356,7 @@ function cancelUploads() {
     z-index: 1020;
     max-height: 78vh;
     padding: 8px 10px calc(10px + env(safe-area-inset-bottom, 0px));
-    border-radius: 18px 18px 0 0;
+    border-radius: var(--r-lg) var(--r-lg) 0 0;
     transform: translateY(100%);
     visibility: hidden;
     transition: transform 0.24s cubic-bezier(0.22, 0.61, 0.36, 1), visibility 0.24s;
@@ -3370,7 +3370,7 @@ function cancelUploads() {
     position: fixed;
     inset: 0;
     z-index: 1010;
-    background: rgba(20, 30, 24, 0.4);
+    background: var(--overlay);
     animation: rail-fade 0.18s ease-out;
   }
   @keyframes rail-fade {
@@ -3512,7 +3512,7 @@ function cancelUploads() {
     grid-row: 1 / span 2;
     width: 38px;
     height: 38px;
-    border-radius: 10px;
+    border-radius: var(--r);
   }
   .file-card .file-name {
     grid-column: 2;
@@ -3546,7 +3546,7 @@ function cancelUploads() {
     pointer-events: auto;
     background: var(--surface);
     border-color: var(--line);
-    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+    box-shadow: var(--control-shadow);
   }
   .file-card .card-full:active,
   .file-row .row-full:active {
@@ -3789,7 +3789,7 @@ function cancelUploads() {
   z-index: 1060;
   display: flex;
   align-items: flex-end;
-  background: rgba(20, 30, 24, 0.45);
+  background: var(--overlay);
 }
 .file-more {
   box-sizing: border-box;
@@ -3797,7 +3797,7 @@ function cancelUploads() {
   max-height: calc(100dvh - env(safe-area-inset-top, 0px) - 12px);
   overflow: auto;
   overscroll-behavior: contain;
-  border-radius: 18px 18px 0 0;
+  border-radius: var(--r-lg) var(--r-lg) 0 0;
   padding: 12px max(16px, env(safe-area-inset-right, 0px))
     calc(16px + env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px));
 }
@@ -3824,7 +3824,7 @@ function cancelUploads() {
   min-width: 0;
   width: 100%;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--r-sm);
   padding: 8px;
   color: var(--ink);
   background: var(--surface);
@@ -3923,9 +3923,9 @@ function cancelUploads() {
   width: 20px;
   height: 20px;
   border: 1.5px solid var(--line-2);
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   background: var(--surface);
-  color: #fff;
+  color: var(--on-primary);
 }
 .pick.on {
   border-color: var(--green);
@@ -3980,7 +3980,7 @@ function cancelUploads() {
   flex-shrink: 0;
   padding: 4px 8px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   background: transparent;
   color: var(--green);
   font: inherit;
@@ -4012,7 +4012,7 @@ function cancelUploads() {
   gap: 2px 10px;
   padding: 8px 10px;
   border: 1px solid var(--line);
-  border-radius: 9px;
+  border-radius: var(--r-sm);
   background: var(--surface-2);
 }
 .batch-name {
@@ -4054,7 +4054,7 @@ function cancelUploads() {
   min-height: 44px;
   padding: 8px 10px;
   border: 1px solid var(--line);
-  border-radius: 9px;
+  border-radius: var(--r-sm);
   background: var(--surface);
   color: var(--ink);
   font: inherit;

@@ -125,7 +125,7 @@ defineExpose({ toggleFullscreen: toggle })
 .docx-body :deep(img) {
   max-width: 100%;
   height: auto;
-  border-radius: 4px;
+  border-radius: var(--r-sm);
 }
 .docx-body :deep(blockquote) {
   margin: 0.8em 0;

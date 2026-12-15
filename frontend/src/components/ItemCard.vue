@@ -444,15 +444,15 @@ const exactTime = computed(() =>
   --note-soft: var(--gold-soft);
 }
 .note-item.kind-link {
-  --note-accent: #5578a3;
-  --note-soft: #eaf0f7;
+  --note-accent: var(--kind-link);
+  --note-soft: var(--kind-link-soft);
 }
 .note-item.kind-todo {
   --note-accent: var(--warn);
   --note-soft: var(--warn-soft);
 }
 :global([data-theme='dark']) .note-item.kind-link {
-  --note-soft: #1e2c3a;
+  --note-soft: var(--kind-link-soft);
 }
 .note-item.failed {
   border-color: var(--warn);
@@ -506,15 +506,15 @@ const exactTime = computed(() =>
 
 /* ---------- 便签 ---------- */
 .note-item.sticky {
-  border-radius: 14px 14px 4px 14px;
-  background: linear-gradient(155deg, var(--surface) 62%, var(--note-soft));
-  box-shadow: var(--shadow);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--note-soft) 14%, var(--surface));
+  box-shadow: none;
   overflow: hidden;
   display: flex;
   flex-direction: column;
 }
 .note-item.sticky::before {
-  content: '';
+  content: none;
   position: absolute;
   inset: 0 0 auto;
   height: 3px;
@@ -522,7 +522,7 @@ const exactTime = computed(() =>
   opacity: 0.75;
 }
 .note-item.sticky::after {
-  content: '';
+  content: none;
   position: absolute;
   right: 0;
   bottom: 0;
@@ -548,9 +548,9 @@ const exactTime = computed(() =>
 }
 .note-item.sticky:hover,
 .note-item.sticky.open {
-  transform: translateY(-3px);
-  box-shadow: var(--shadow-lg);
-  border-color: var(--line-2);
+  transform: translateY(-1px);
+  box-shadow: none;
+  border-color: color-mix(in srgb, var(--note-accent) 40%, var(--line));
 }
 .note-face {
   display: block;
@@ -558,7 +558,7 @@ const exactTime = computed(() =>
   text-align: left;
   border: 0;
   background: none;
-  padding: 18px 18px 14px;
+  padding: 14px 15px 12px;
   color: inherit;
 }
 .sticky-top,
@@ -574,7 +574,7 @@ const exactTime = computed(() =>
   flex-shrink: 0;
   display: grid;
   place-items: center;
-  border-radius: 8px;
+  border-radius: var(--r-sm);
   background: var(--note-soft);
   color: var(--note-accent);
 }
@@ -596,8 +596,8 @@ const exactTime = computed(() =>
 }
 .note-title {
   display: block;
-  margin: 13px 0 7px;
-  font-size: 15px;
+  margin: 10px 0 6px;
+  font-size: 14px;
   font-weight: 650;
   line-height: 1.45;
   overflow-wrap: anywhere;
@@ -631,6 +631,16 @@ const exactTime = computed(() =>
   flex-wrap: wrap;
   gap: 4px;
   min-width: 0;
+}
+.note-item .tag {
+  padding: 2px 6px;
+  border: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--surface-2) 65%, var(--surface));
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 400;
+  line-height: 1.4;
 }
 .note-tags .tag {
   margin: 0;
@@ -671,7 +681,7 @@ const exactTime = computed(() =>
 .note-item.list .kind-icon {
   width: 34px;
   height: 34px;
-  border-radius: 10px;
+  border-radius: var(--r);
 }
 .list-main {
   flex: 1;
@@ -778,7 +788,7 @@ const exactTime = computed(() =>
   width: 100%;
   min-width: 0;
   border: 1px solid var(--line-2);
-  border-radius: 8px;
+  border-radius: var(--r-sm);
   background: var(--surface);
   color: var(--ink);
   font: inherit;
@@ -811,7 +821,7 @@ const exactTime = computed(() =>
 }
 .edit-hint {
   padding: 8px 10px;
-  border-radius: 8px;
+  border-radius: var(--r-sm);
   background: var(--gold-soft);
   color: var(--ink-2);
   font-size: 12px;

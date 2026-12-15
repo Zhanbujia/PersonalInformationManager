@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300">
+<defs>
+<radialGradient id="planet"><stop stop-color="#e2c399"/><stop offset=".6" stop-color="#be8b64"/><stop offset="1" stop-color="#6f5b62"/></radialGradient>
+</defs>
+<g fill="none" stroke="#6b8bab" stroke-width=".8"><circle cx="211" cy="152" r="116" stroke-dasharray="3 6"/><circle cx="211" cy="152" r="92" stroke="#3b597a"/><path d="M31 152h360M211 16v273" stroke="#36516c" stroke-dasharray="3 7"/><ellipse cx="211" cy="152" rx="166" ry="49" transform="rotate(-25 211 152)"/></g>
+<circle cx="211" cy="152" r="67" fill="url(#planet)"/><path d="M166 103q102 6 90 81-17 35-64 31 73-16 61-64-10-28-87-48" fill="#ead0a8" opacity=".23"/><path d="m165 122q49 8 83 32m-87-17q60 12 92 39m-83-11q37 1 68 24" fill="none" stroke="#edc99b" opacity=".23" stroke-width="6"/>
+<path d="M60 194q26 30 147-12t157-84" fill="none" stroke="#d1ba91" stroke-width="2.6"/><path d="M58 200q33 28 152-13t154-83" fill="none" stroke="#6d7890" stroke-width="1.5"/>
+<g transform="translate(299 58) rotate(24)" stroke="#aac2dc" stroke-width="1.2"><path fill="#c9d5df" d="m-8-8 18 0v19H-8z"/><path fill="#355a7c" d="m-35-10 23 0v23h-23zm50 0h23v23H15z"/><path d="m-24-10 0 23m49-23v23M-35 1h23m27 0h23"/><path fill="none" d="m1 12 0 13m-8 0h16M1-8v-11"/><circle cy="-20" r="3" fill="#e9ac5b"/></g>
+<g fill="#d1e0ed"><circle cx="63" cy="61" r="1.5"/><circle cx="116" cy="83" r="1"/><circle cx="350" cy="215" r="1.5"/><circle cx="81" cy="245" r="1.5"/><circle cx="291" cy="241" r="1"/></g>
+<g stroke="#d9b07a" stroke-width="1"><path d="m66 97 12 0m-6-6v12m265 46h10m-5-5v10"/><path fill="none" d="m62 224 34-14 32 0m154 3 27 27 46 0"/></g>
+<text x="32" y="240" fill="#a7bed5" font-family="Consolas,monospace" font-size="11">SECTOR 07 / N 31.2</text><text x="282" y="255" fill="#ddbd8d" font-family="Consolas,monospace" font-size="11">SIGNAL: CLEAR</text>
+</svg>

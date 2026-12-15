@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 200">
+<defs>
+<filter id="waterwash" x="-30%" y="-30%" width="160%" height="160%"><feTurbulence type="fractalNoise" baseFrequency=".025" numOctaves="3" seed="8" result="noise"/><feDisplacementMap in="SourceGraphic" in2="noise" scale="6"/><feGaussianBlur stdDeviation="1.2"/></filter>
+</defs>
+<g filter="url(#waterwash)" opacity=".5"><ellipse cx="90" cy="118" rx="68" ry="79" fill="#b9cc9b"/><ellipse cx="124" cy="59" rx="37" ry="40" fill="#e2c1c7"/></g><g stroke="#77936b" stroke-width="1.3" fill="none"><path d="M66 195q35-60 23-165M90 147q40-32 44-89M70 181q-23-37-24-81"/><g fill="#93ac7f" opacity=".8"><path d="M85 94Q39 80 45 55q34 3 40 39M89 71q35-19 25-44-29 10-25 44M86 137q-39-11-36-38 32 6 36 38M104 130q39 0 49-29-32-1-49 29M126 88q-29-12-23-35 25 2 23 35M59 160q-34-7-31-30 25 2 31 30"/></g><path fill="#d9adb6" d="M91 36q-25-5-21-19 5-11 20 0 0-22 12-17 13 6-1 22 23-5 23 9 0 12-23 10-2 18-13 13-7-5 3-18"/><circle cx="97" cy="31" r="5" fill="#e4ce8f"/></g>
+</svg>

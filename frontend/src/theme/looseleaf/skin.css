@@ -1,0 +1,5 @@
+html[data-style='looseleaf'] {
+  --skin-panel-edge: inset 0 0 0 3px transparent, inset 0 0 0 4px color-mix(in srgb, var(--theme-text) 24%, transparent);
+  --skin-panel-decoration: linear-gradient(96deg, transparent 0 72%, #d8bb7c50 72% 88%, transparent 88%);
+  --skin-panel-decoration-size: 100% 24px;
+}

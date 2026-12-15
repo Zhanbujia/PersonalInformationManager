@@ -1216,8 +1216,8 @@ watch(() => [props.fileId, props.srcPath], () => {
   align-items: center;
   gap: 10px;
   padding: 8px 12px;
-  background: rgba(16, 22, 15, 0.92);
-  color: #e8ede8;
+  background: var(--surface-2);
+  color: var(--ink);
   flex-wrap: wrap;
 }
 /* 阅读器内：PDF 工具独占一行，浅色、文档流中，紧凑排布 */
@@ -1257,7 +1257,7 @@ watch(() => [props.fileId, props.srcPath], () => {
   width: 40px;
   height: 24px;
   border: 1px solid var(--line);
-  border-radius: 5px;
+  border-radius: var(--r-sm);
   background: var(--surface);
   color: var(--ink);
   font-size: 11px;
@@ -1294,7 +1294,7 @@ watch(() => [props.fileId, props.srcPath], () => {
   }
   .pdfv.inReader .pdfv-side {
     /* 抽屉覆盖，不挤压 PDF 内容 */
-    box-shadow: 6px 0 24px -8px rgba(15, 23, 42, 0.45);
+    box-shadow: var(--control-shadow);
     width: min(70vw, 300px);
   }
   .pdfv.inReader .pdfv-scroll.with-side,
@@ -1316,7 +1316,7 @@ watch(() => [props.fileId, props.srcPath], () => {
   left: 0;
   height: auto;
   z-index: 6;
-  box-shadow: 4px 0 16px -6px rgba(15, 23, 42, 0.35);
+  box-shadow: var(--control-shadow);
 }
 .pdfv.inReader .pdfv-scroll.with-side {
   margin-left: 236px;
@@ -1325,7 +1325,7 @@ watch(() => [props.fileId, props.srcPath], () => {
   position: fixed;
   inset: 0;
   z-index: 300;
-  background: #10160f;
+  background: var(--bg);
   min-height: 0;
 }
 .pdfv-tip {
@@ -1349,17 +1349,17 @@ watch(() => [props.fileId, props.srcPath], () => {
   align-items: center;
   gap: 10px;
   padding: 8px 12px;
-  background: rgba(16, 22, 15, 0.92);
-  color: #e8ede8;
+  background: var(--surface-2);
+  color: var(--ink);
   flex-wrap: wrap;
 }
 .pdfv-topbar .btn {
-  background: rgba(255, 255, 255, 0.12);
-  color: #e8ede8;
+  background: var(--surface);
+  color: var(--ink);
   border: none;
 }
 .pdfv-side-toggle.on {
-  background: rgba(255, 255, 255, 0.28);
+  background: var(--green-soft);
 }
 .pdfv-pagenav {
   display: inline-flex;
@@ -1371,9 +1371,9 @@ watch(() => [props.fileId, props.srcPath], () => {
 .pdfv-pagenav input {
   width: 48px;
   height: 28px;
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  border-radius: 6px;
-  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
   color: inherit;
   font: inherit;
   text-align: center;
@@ -1381,7 +1381,7 @@ watch(() => [props.fileId, props.srcPath], () => {
 }
 .pdfv-pagenav input:focus {
   outline: none;
-  border-color: rgba(255, 255, 255, 0.55);
+  border-color: var(--green);
 }
 .pdfv-pagenav input::-webkit-inner-spin-button,
 .pdfv-pagenav input::-webkit-outer-spin-button {
@@ -1399,9 +1399,9 @@ watch(() => [props.fileId, props.srcPath], () => {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  background: #1a231c;
-  color: #dfe7df;
-  border-right: 1px solid rgba(255, 255, 255, 0.08);
+  background: var(--surface-2);
+  color: var(--ink);
+  border-right: 1px solid var(--line);
 }
 .fs .pdfv-side {
   position: absolute;
@@ -1413,21 +1413,21 @@ watch(() => [props.fileId, props.srcPath], () => {
 .pdfv-side-tabs {
   display: flex;
   flex-shrink: 0;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  border-bottom: 1px solid var(--line);
 }
 .pdfv-side-tabs button {
   flex: 1;
   border: 0;
   background: transparent;
-  color: rgba(223, 231, 223, 0.65);
+  color: var(--muted);
   font: inherit;
   font-size: 12px;
   padding: 10px 4px;
   cursor: pointer;
 }
 .pdfv-side-tabs button.on {
-  color: #fff;
-  background: rgba(255, 255, 255, 0.1);
+  color: var(--green);
+  background: var(--green-soft);
   font-weight: 600;
 }
 .pdfv-side-body {
@@ -1439,7 +1439,7 @@ watch(() => [props.fileId, props.srcPath], () => {
 .pdfv-side-empty {
   padding: 22px 10px;
   font-size: 12px;
-  color: rgba(223, 231, 223, 0.55);
+  color: var(--muted);
   text-align: center;
 }
 .pdfv-outline {
@@ -1453,9 +1453,9 @@ watch(() => [props.fileId, props.srcPath], () => {
   gap: 8px;
   width: 100%;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--r-sm);
   background: transparent;
-  color: rgba(223, 231, 223, 0.8);
+  color: var(--ink-2);
   font: inherit;
   font-size: 12px;
   line-height: 1.45;
@@ -1465,8 +1465,8 @@ watch(() => [props.fileId, props.srcPath], () => {
 }
 .pdfv-outline button:hover,
 .pdfv-outline button.on {
-  background: rgba(255, 255, 255, 0.1);
-  color: #fff;
+  background: var(--green-soft);
+  color: var(--green);
 }
 .pdfv-outline button:disabled {
   opacity: 0.42;
@@ -1496,17 +1496,17 @@ watch(() => [props.fileId, props.srcPath], () => {
   flex-direction: column;
   gap: 4px;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--r-sm);
   padding: 4px;
   background: transparent;
-  color: rgba(223, 231, 223, 0.7);
+  color: var(--ink-2);
   font: inherit;
   cursor: pointer;
 }
 .pdfv-thumb:hover,
 .pdfv-thumb.on {
-  background: rgba(255, 255, 255, 0.1);
-  color: #fff;
+  background: var(--green-soft);
+  color: var(--green);
 }
 .pdfv-thumb-frame {
   display: block;
@@ -1541,13 +1541,13 @@ watch(() => [props.fileId, props.srcPath], () => {
   overflow: auto;
   overflow-anchor: none;
   -webkit-overflow-scrolling: touch;
-  background: rgba(0, 0, 0, 0.05);
-  border-radius: 8px;
+  background: var(--surface-2);
+  border-radius: var(--r-sm);
   padding: 8px;
 }
 .fs .pdfv-scroll {
   border-radius: 0;
-  background: #10160f;
+  background: var(--bg);
   padding-top: 52px; /* 给顶栏留出空间 */
 }
 .fs .pdfv-scroll.with-side {
@@ -1649,27 +1649,27 @@ watch(() => [props.fileId, props.srcPath], () => {
   flex: 1;
   min-width: 0;
   height: 30px;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  border-radius: 6px;
-  background: rgba(255, 255, 255, 0.08);
-  color: #eef2ee;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--ink);
   font: inherit;
   font-size: 12px;
   padding: 0 8px;
 }
 .pdfv-search-box input:focus {
   outline: none;
-  border-color: rgba(255, 255, 255, 0.5);
+  border-color: var(--green);
 }
 .pdfv-search-box .btn {
-  background: rgba(255, 255, 255, 0.12);
-  color: #eef2ee;
+  background: var(--surface);
+  color: var(--ink);
   border: none;
   white-space: nowrap;
 }
 .pdfv-search-count {
   font-size: 11px;
-  color: rgba(223, 231, 223, 0.55);
+  color: var(--muted);
   padding: 0 4px 8px;
 }
 .pdfv-search-results button {
@@ -1678,9 +1678,9 @@ watch(() => [props.fileId, props.srcPath], () => {
   gap: 3px;
   width: 100%;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--r-sm);
   background: transparent;
-  color: rgba(223, 231, 223, 0.8);
+  color: var(--ink-2);
   font: inherit;
   text-align: left;
   padding: 8px;
@@ -1688,13 +1688,13 @@ watch(() => [props.fileId, props.srcPath], () => {
 }
 .pdfv-search-results button:hover,
 .pdfv-search-results button.on {
-  background: rgba(255, 255, 255, 0.1);
-  color: #fff;
+  background: var(--green-soft);
+  color: var(--green);
 }
 .pdfv-search-page {
   font-size: 11px;
   font-weight: 600;
-  color: #a5b4fc;
+  color: var(--green);
 }
 .pdfv-search-snippet {
   font-size: 11.5px;
@@ -1709,7 +1709,7 @@ watch(() => [props.fileId, props.srcPath], () => {
   font-size: 12px;
   padding: 4px 10px;
   border-radius: 999px;
-  background: rgba(16, 22, 15, 0.75);
-  color: #e8ede8;
+  background: var(--surface-2);
+  color: var(--ink);
 }
 </style>

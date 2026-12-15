@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300">
+<defs>
+<linearGradient id="prism-a" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#a4d6e5"/><stop offset=".45" stop-color="#ddd6f7"/><stop offset="1" stop-color="#edbfcf"/></linearGradient>
+<linearGradient id="prism-b" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#eafdf1"/><stop offset=".45" stop-color="#b8c1eb"/><stop offset="1" stop-color="#f6dcbd"/></linearGradient>
+</defs>
+<ellipse cx="220" cy="254" rx="116" ry="17" fill="#aab1d8" opacity=".18"/>
+<g stroke="#ffffff" stroke-width="1.2" stroke-linejoin="round"><path fill="#e1edf5" opacity=".7" d="m43 200 155-78 159 75-151 81z"/><path fill="url(#prism-b)" opacity=".7" d="m43 200 163 78v-18L43 185z"/><path fill="#c2c6e7" opacity=".65" d="m206 278 151-81v-17l-151 80z"/>
+<path fill="url(#prism-a)" d="m205 30 92 147-88 73-93-70z"/><path fill="#ebedf9" fill-opacity=".6" d="m205 30 4 220-93-70z"/><path fill="url(#prism-b)" d="m205 30 92 147-88 73 21-95z"/><path fill="#ffffff" fill-opacity=".3" d="m205 30-24 125-65 25z"/><path fill="#a5c8dd" fill-opacity=".45" d="m181 155 28 95-93-70z"/><path fill="#f9e7eb" fill-opacity=".35" d="m181 155 116 22-88 73z"/>
+<path fill="url(#prism-b)" d="m71 81 40-20 38 21-38 23z"/><path fill="#c3c9eb" d="m71 81 40 24v45l-40-23z"/><path fill="url(#prism-a)" d="m111 105 38-23v43l-38 25z"/>
+<path fill="url(#prism-a)" d="m298 98 29-26 25 30-25 26z"/><path fill="#b7c2e8" d="m298 98 29 30v37l-29-29z"/><path fill="#e9d9ef" d="m327 128 25-26v37l-25 26z"/>
+<path d="m48 234 127-59 157 61M62 240l124-57 128 60" fill="none" stroke="#a5b8d1" opacity=".55"/><path d="m65 46 13 0m-6-7v14m244 153h16m-8-8v16" stroke="#98a6c9"/>
+</g><text x="225" y="285" fill="#7882a5" font-size="12" font-family="Consolas,monospace" letter-spacing="2">REFRACT / 06</text>
+</svg>

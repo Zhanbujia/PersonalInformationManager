@@ -1,0 +1,81 @@
+html[data-style='explorer-notebook'] {
+  --skin-workspace-sidebar: 205px;
+  --skin-workspace-gap: 25px;
+  --skin-workspace-radius: 2px;
+  --skin-workspace-shadow: 7px 7px 0 #607e8460;
+  --skin-workspace-button-radius: 1px;
+  --skin-workspace-journal: linear-gradient(#63899416 1px, transparent 1px), linear-gradient(90deg, #63899416 1px, transparent 1px);
+  --skin-workspace-journal-size: 18px 18px;
+  --skin-panel-edge: inset 0 0 0 4px transparent, inset 0 0 0 5px #63899440;
+  --skin-panel-decoration: repeating-linear-gradient(0deg, #638994 0 1px, transparent 1px 9px, #638994 9px 10px, transparent 10px 18px);
+  --skin-panel-decoration-size: 5px 108px;
+}
+
+/* 测绘细网格与红棕坐标章区分于深空仪表。 */
+html[data-style='explorer-notebook']:root {
+  --skin-workspace-sidebar: 176px;
+  --skin-workspace-gap: 14px;
+  --skin-workspace-stamp: color-mix(in srgb, #a5462f 74%, var(--ink));
+  --skin-workspace-field: color-mix(in srgb, var(--gold) 15%, var(--surface));
+  --skin-workspace-survey: color-mix(in srgb, var(--green) 15%, var(--line));
+  --skin-workspace-grid: linear-gradient(color-mix(in srgb, var(--ink) 6%, transparent) 1px, transparent 1px), linear-gradient(90deg, color-mix(in srgb, var(--ink) 6%, transparent) 1px, transparent 1px);
+  --skin-workspace-journal: var(--skin-workspace-grid);
+}
+html[data-style='explorer-notebook']:root .app .workspace-paper {
+  margin: 0; border-block: 0; border-right: 0; border-radius: 0; box-shadow: none;
+  background-color: var(--surface); background-image: var(--skin-workspace-grid); background-size: 18px 18px;
+}
+html[data-style='explorer-notebook']:root .paper-binding { background: repeating-linear-gradient(var(--skin-workspace-survey) 0 1px, transparent 1px 9px, var(--skin-workspace-survey) 9px 10px, transparent 10px 18px); }
+html[data-style='explorer-notebook']:root .sidebar .nav-item.active {
+  color: var(--ink); background: color-mix(in srgb, var(--gold) 34%, var(--surface));
+  border-radius: 1px; box-shadow: inset 3px 0 var(--skin-workspace-stamp);
+}
+html[data-style='explorer-notebook']:root .sidebar .nav-item.active::after { border-color: var(--skin-workspace-stamp); border-style: dashed; opacity: .65; }
+html[data-style='explorer-notebook']:root :is(.btn,.icon-btn,.el-button) { border-radius: 1px; }
+html[data-style='explorer-notebook']:root .btn.primary { background: var(--skin-workspace-stamp); color: #fff6e3; border-color: var(--skin-workspace-stamp); box-shadow: 2px 3px 0 color-mix(in srgb, var(--ink) 30%, transparent); }
+html[data-style='explorer-notebook']:root .btn.primary:hover:not(:disabled) { color: #fff6e3; background: color-mix(in srgb, var(--skin-workspace-stamp) 85%, var(--ink)); }
+html[data-style='explorer-notebook']:root :is(.card,.panel,.todos .group,.todos .add) {
+  background-color: var(--skin-workspace-field); border: 1px solid var(--skin-workspace-survey); border-radius: 1px;
+  box-shadow: inset 0 0 0 4px var(--skin-workspace-field), inset 0 0 0 5px color-mix(in srgb, var(--skin-workspace-survey) 36%, transparent);
+}
+html[data-style='explorer-notebook']:root .today .dash-grid > .card { padding: 16px; }
+html[data-style='explorer-notebook']:root :is(.el-dialog,.el-popover,.el-dropdown__popper,.note-menu,.move-menu,.more-menu,.nb-aside .row-menu) {
+  color: var(--ink); background: var(--skin-workspace-field); border: 1px solid var(--skin-workspace-survey);
+  border-top: 3px solid var(--skin-workspace-stamp); border-radius: 1px;
+  box-shadow: 4px 4px 0 color-mix(in srgb, var(--ink) 18%, transparent);
+}
+html[data-style='explorer-notebook']:root :is(.nb-aside,.library .rail) {
+  background-color: var(--surface); background-image: var(--skin-workspace-grid); background-size: 18px 18px;
+  border-right: 1px dashed var(--skin-workspace-survey);
+}
+html[data-style='explorer-notebook']:root :is(.nb .leaf.on,.nb .nav-row.on,.library .rail-item.on) {
+  color: var(--ink); background: color-mix(in srgb, var(--gold) 30%, var(--surface)); border-radius: 1px;
+  box-shadow: inset 3px 0 var(--skin-workspace-stamp);
+}
+html[data-style='explorer-notebook']:root :is(.doc-head,.todos .group-head) { border-bottom: 1px dashed var(--skin-workspace-survey); background: color-mix(in srgb, var(--surface) 94%, transparent); }
+html[data-style='explorer-notebook']:root :is(.doc-meta,.hero-stamp) { font-family: Consolas, 'Courier New', monospace; }
+html[data-style='explorer-notebook']:root .journal-slot {
+  color: var(--ink); background-color: var(--skin-workspace-field); border-color: var(--skin-workspace-survey); border-radius: 1px;
+  box-shadow: 3px 3px 0 color-mix(in srgb, var(--ink) 15%, transparent);
+}
+html[data-style='explorer-notebook']:root .journal-tape { background: color-mix(in srgb, var(--gold) 50%, transparent); transform: rotate(-4deg); }
+html[data-style='explorer-notebook']:root .hero-title span {
+  background: linear-gradient(178deg, transparent 66%, color-mix(in srgb, var(--gold) 48%, transparent) 67% 91%, transparent 92%);
+  box-decoration-break: clone; -webkit-box-decoration-break: clone;
+}
+html[data-style='explorer-notebook']:root .hero-stamp {
+  display: inline-block; max-width: 100%; padding: 4px 9px; border: 2px solid var(--skin-workspace-stamp);
+  color: var(--skin-workspace-stamp); background: var(--skin-workspace-field); font-size: 12px; line-height: 1.7;
+  letter-spacing: 1px; transform: rotate(-5deg); overflow-wrap: anywhere;
+}
+html[data-style='explorer-notebook']:root .theme-artwork img { width: 100%; height: 100%; object-fit: contain; }
+html[data-style='explorer-notebook']:root :is(.sidebar .nav-item,.sidebar .appearance-entry,.btn,.icon-btn,.drawer-item,.nb .leaf,.nb .nav-row,.library .rail-item) { min-height: 44px; }
+html[data-style='explorer-notebook']:root :is(.icon-btn,.doc-actions > button) { min-width: 44px; min-height: 44px; }
+@media (max-width: 1200px) and (min-width: 861px) {
+  html[data-style='explorer-notebook']:root { --skin-workspace-sidebar: 160px; }
+}
+@media (max-width: 860px) {
+  html[data-style='explorer-notebook']:root .hero-stamp { transform: none; }
+  html[data-style='explorer-notebook']:root .journal-slot { padding: 18px 12px; margin-right: 0; }
+  html[data-style='explorer-notebook']:root :is(.nb-aside.open,.library .rail.open) { background-color: var(--surface); }
+}

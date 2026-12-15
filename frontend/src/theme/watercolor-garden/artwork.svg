@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300">
+<defs>
+<filter id="waterwash" x="-30%" y="-30%" width="160%" height="160%"><feTurbulence type="fractalNoise" baseFrequency=".025" numOctaves="3" seed="8" result="noise"/><feDisplacementMap in="SourceGraphic" in2="noise" scale="6"/><feGaussianBlur stdDeviation="1.2"/></filter>
+</defs>
+<g filter="url(#waterwash)" opacity=".6"><ellipse cx="220" cy="163" rx="117" ry="101" fill="#cdddb0"/><ellipse cx="278" cy="103" rx="62" ry="59" fill="#e5c4c9"/><ellipse cx="118" cy="200" rx="72" ry="53" fill="#c0d6be"/></g>
+<g fill="none" stroke="#688564" stroke-width="1.4" stroke-linecap="round"><path d="M101 267Q130 207 102 100M295 268q-16-95 33-159M158 261q48-94 42-185M235 270q-5-77 25-126"/>
+<g fill="#8ea57a" stroke="#79946e" opacity=".83"><path d="M114 221q-53-9-53-41 37-2 53 41M113 200q38-21 39-47-37 8-39 47M112 171q-39-6-43-33 35 3 43 33M109 144q28-14 25-39-30 13-25 39M288 225q46-10 55-40-36 2-55 40M292 194q-39-10-35-38 30 6 35 38M306 157q33 1 40-26-27-6-40 26M187 191q-34-17-30-48 31 10 30 48M196 161q28-7 39-36-31-1-39 36M202 127q-31-9-25-39 25 12 25 39"/></g>
+<g fill="#d3a4af" stroke="#bb8e9d" opacity=".9"><path d="M199 92q-36-18-22-37 10-9 24 10 8-31 23-23 15 12-5 32 31-10 34 8 0 16-32 16-3 25-18 22-13-4-4-28Z"/><path d="M258 158q-27-8-21-22 7-10 19 2 3-22 15-19 13 4-1 24 22-5 24 9 0 13-25 12-3 18-15 13-10-3 4-19Z"/></g><circle cx="211" cy="85" r="8" fill="#e9d28b" stroke="#c3af70"/><circle cx="265" cy="152" r="5" fill="#e9d28b" stroke="none"/>
+<path fill="#f7f2de" stroke="#9baf84" d="m147 230 81-9 5 38-84 7z"/><text x="158" y="249" font-family="Segoe Print, Bradley Hand, cursive" font-style="italic" fill="#55704e" stroke="none" font-size="16" transform="rotate(-5 158 249)">let it grow</text>
+<path d="m71 89 8 5 12-4-6 11-2 10-7-9-9-3z" fill="#e1c078" stroke="#c3a768"/><path d="M273 45q10-15 18 1m-8-12 1 20" stroke="#b7ba91"/>
+<path d="m111 277 172-1" stroke="#a6b48c" opacity=".6"/>
+</g>
+</svg>

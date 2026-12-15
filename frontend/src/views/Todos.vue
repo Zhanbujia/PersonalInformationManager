@@ -24,6 +24,9 @@ const editPriority = ref(2)
 const editComposing = ref(false)
 const sourceBusy = ref('')
 
+const visibleGroups = computed(() => store.groups.filter((group) => group.todos.length > 0))
+const showOpenPager = computed(() => store.offset > 0 || store.total > store.pageSize || store.hasMore)
+const showCompletedPager = computed(() => store.completedOffset > 0 || store.completedTotal > store.completedPageSize)
 const pageNo = computed(() => Math.floor(store.offset / store.pageSize) + 1)
 const pageCount = computed(() => Math.max(1, Math.ceil(store.total / store.pageSize)))
 const completedPageNo = computed(() =>
@@ -31,6 +34,13 @@ const completedPageNo = computed(() =>
 )
 const completedPageCount = computed(() =>
   Math.max(1, Math.ceil(store.completedTotal / store.completedPageSize)),
+)
+// 列表缩短后，上一页直接回到有效页；不额外触发自动请求。
+const previousOpenOffset = computed(() =>
+  Math.max(0, Math.min(store.offset - store.pageSize, (pageCount.value - 1) * store.pageSize)),
+)
+const previousCompletedOffset = computed(() =>
+  Math.max(0, Math.min(store.completedOffset - store.completedPageSize, (completedPageCount.value - 1) * store.completedPageSize)),
 )
 
 function load(offset = store.offset) {
@@ -189,10 +199,13 @@ function overdue(d?: string | null) {
 <template>
   <div class="page todos">
     <div class="card add">
-      <AppIcon name="plus" :size="17" class="add-ico" />
-      <input v-model="text" type="text" aria-label="要做的事" placeholder="要做的事…（回车添加）" @input="draftVersion++" @compositionstart="composing = true" @compositionend="composing = false" @keydown="onKeydown" />
+      <label for="todo-text" class="add-label">添加待办</label>
+      <input id="todo-text" v-model="text" type="text" aria-label="要做的事" placeholder="接下来要做什么？（回车添加）" @input="draftVersion++" @compositionstart="composing = true" @compositionend="composing = false" @keydown="onKeydown" />
+      <div class="add-tools">
+      <label for="todo-due" class="due-label">截止日期 <span class="muted">（可选）</span></label>
       <div class="due-field">
         <input
+          id="todo-due"
           v-model="due"
           type="date"
           class="due"
@@ -204,9 +217,10 @@ function overdue(d?: string | null) {
         <span v-if="!due" class="due-ph" aria-hidden="true">截止日期</span>
       </div>
       <button class="btn primary" :disabled="!text.trim() || store.saving || composing" :aria-busy="store.saving" @click="add">{{ store.saving ? '添加中…' : '添加' }}</button>
+      </div>
     </div>
 
-    <div class="card tabs" role="tablist" aria-label="待办视图">
+    <div class="tabs" role="group" aria-label="待办视图">
       <button class="tab" :class="{ on: view === 'open' }" role="tab" :aria-selected="view === 'open'" @click="switchView('open')">
         进行中 <span class="count tabular">{{ store.total }}</span>
       </button>
@@ -221,28 +235,23 @@ function overdue(d?: string | null) {
     </div>
 
     <template v-if="view === 'open'">
-      <div class="card pager-bar">
-        <span class="tiny muted tabular">共 {{ store.total }} 条 · 第 {{ pageNo }} / {{ pageCount }} 页</span>
-        <div class="pager-actions">
-          <button class="btn sm" :disabled="store.loading || store.offset === 0" @click="load(Math.max(0, store.offset - store.pageSize))">上一页</button>
-          <button class="btn sm" :disabled="store.loading || !store.hasMore" @click="load(store.offset + store.pageSize)">下一页</button>
-        </div>
-      </div>
-
-      <div v-if="store.loading && !store.groups.length" class="card card-pad">
+      <div v-if="store.loading" class="card card-pad" role="status" aria-label="正在加载待办">
         <div class="skeleton" style="width: 40%; margin-bottom: 12px" />
         <div class="skeleton" style="width: 70%" />
       </div>
 
-      <div v-for="g in store.groups" :key="g.bucket" class="group card">
+      <div v-if="!store.loading && !store.error && !store.refreshError && !visibleGroups.length" class="card card-pad empty small" role="status">
+        <AppIcon name="check" :size="22" />
+        <span>{{ store.offset > 0 || store.total > 0 ? '本页暂无待办，请使用分页查看其他页。' : '暂时没有待办，添加一件接下来要做的事吧。' }}</span>
+      </div>
+
+      <div v-for="g in visibleGroups" :key="g.bucket" class="group card">
         <div class="group-head">
           <h2>{{ g.label }}</h2>
-          <span v-if="g.todos.length" class="count tabular">{{ g.todos.length }}</span>
+          <span class="count tabular">{{ g.todos.length }}</span>
         </div>
 
-        <div v-if="!g.todos.length" class="group-empty tiny muted">这里空着。</div>
-
-        <ul v-else class="list">
+        <ul class="list">
           <li v-for="t in g.todos" :key="t.id" class="row" :class="{ expanded: menuId === t.id || editingId === t.id }">
             <button class="check" :disabled="store.busy[t.id]" :aria-busy="!!store.busy[t.id]" :aria-label="store.busy[t.id] ? '正在完成' : `标记完成：${t.text}`" @click="toggle(t)">
               <span v-if="store.busy[t.id]">…</span>
@@ -298,32 +307,32 @@ function overdue(d?: string | null) {
           </li>
         </ul>
       </div>
+
+      <div v-if="showOpenPager" class="card pager-bar">
+        <span class="tiny muted tabular">共 {{ store.total }} 条 · 第 {{ pageNo }} / {{ pageCount }} 页</span>
+        <div class="pager-actions">
+          <button class="btn sm" :disabled="store.loading || store.offset === 0" @click="load(previousOpenOffset)">上一页</button>
+          <button class="btn sm" :disabled="store.loading || !store.hasMore" @click="load(store.offset + store.pageSize)">下一页</button>
+        </div>
+      </div>
     </template>
 
     <template v-else>
       <div v-if="store.completedError" class="card card-pad" role="alert">
         {{ store.completedError }}
-        <button class="btn sm" @click="loadCompleted(store.completedOffset)">重新加载</button>
+        <button class="btn sm" :disabled="store.completedLoading" @click="loadCompleted(store.completedOffset)">重新加载</button>
       </div>
 
-      <div class="card pager-bar">
-        <span class="tiny muted tabular">已完成 {{ store.completedTotal }} 条 · 第 {{ completedPageNo }} / {{ completedPageCount }} 页</span>
-        <div class="pager-actions">
-          <button class="btn sm" :disabled="store.completedLoading || store.completedOffset === 0" @click="loadCompleted(Math.max(0, store.completedOffset - store.completedPageSize))">上一页</button>
-          <button class="btn sm" :disabled="store.completedLoading || store.completedOffset + store.completedPageSize >= store.completedTotal" @click="loadCompleted(store.completedOffset + store.completedPageSize)">下一页</button>
-        </div>
-      </div>
-
-      <div v-if="store.completedLoading && !store.completed.length" class="card card-pad">
+      <div v-if="store.completedLoading" class="card card-pad" role="status" aria-label="正在加载已完成待办">
         <div class="skeleton" style="width: 55%" />
       </div>
 
-      <div v-else-if="!store.completed.length" class="card card-pad empty small">
+      <div v-if="!store.completedLoading && !store.completedError && !store.completed.length" class="card card-pad empty small" role="status">
         <AppIcon name="check" :size="22" />
-        <span>还没有已完成的待办。完成后可以在这里撤销或回看。</span>
+        <span>{{ store.completedOffset > 0 || store.completedTotal > 0 ? '本页暂无已完成待办，请使用分页查看其他页。' : '还没有已完成的待办。完成后可以在这里撤销或回看。' }}</span>
       </div>
 
-      <div v-else class="group card">
+      <div v-if="store.completed.length" class="group card">
         <ul class="list">
           <li v-for="t in store.completed" :key="t.id" class="row done-row">
             <button class="check checked" :disabled="store.busy[t.id]" :aria-label="`撤销完成：${t.text}`" @click="toggle(t)">
@@ -340,6 +349,14 @@ function overdue(d?: string | null) {
           </li>
         </ul>
       </div>
+
+      <div v-if="showCompletedPager" class="card pager-bar">
+        <span class="tiny muted tabular">已完成 {{ store.completedTotal }} 条 · 第 {{ completedPageNo }} / {{ completedPageCount }} 页</span>
+        <div class="pager-actions">
+          <button class="btn sm" :disabled="store.completedLoading || store.completedOffset === 0" @click="loadCompleted(previousCompletedOffset)">上一页</button>
+          <button class="btn sm" :disabled="store.completedLoading || store.completedOffset + store.completedPageSize >= store.completedTotal" @click="loadCompleted(store.completedOffset + store.completedPageSize)">下一页</button>
+        </div>
+      </div>
     </template>
   </div>
 </template>
@@ -347,6 +364,9 @@ function overdue(d?: string | null) {
 <style scoped>
 .todos {
   max-width: 820px;
+}
+.todos .card {
+  box-shadow: none;
 }
 .tabs {
   display: flex;
@@ -362,7 +382,7 @@ function overdue(d?: string | null) {
   gap: 6px;
   min-height: 40px;
   border: 0;
-  border-radius: 9px;
+  border-radius: var(--r-sm);
   background: transparent;
   color: var(--muted);
   font: inherit;
@@ -373,12 +393,12 @@ function overdue(d?: string | null) {
   background: var(--surface);
   color: var(--ink);
   font-weight: 600;
-  box-shadow: var(--shadow);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 4%);
 }
 .tab .count {
   background: var(--surface-2);
   color: var(--muted);
-  border-radius: 20px;
+  border-radius: var(--r-lg);
   padding: 0 7px;
   font-size: 11px;
 }
@@ -396,18 +416,35 @@ function overdue(d?: string | null) {
   gap: 8px;
 }
 .add {
-  display: flex;
-  gap: 10px;
-  align-items: center;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
   margin-bottom: 12px;
-  padding: 10px 12px;
+  padding: 14px 16px;
 }
-.add-ico {
-  color: var(--muted);
-  margin-left: 2px;
+.add-label {
+  font-size: 13px;
+  font-weight: 600;
+}
+.add-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.due-label {
+  font-size: 12.5px;
+}
+.add-tools .btn {
+  margin-left: auto;
 }
 .add input[type='text'] {
-  flex: 1;
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  font-size: 15px;
   border: none;
   background: transparent;
   padding: 6px 0;
@@ -438,12 +475,9 @@ function overdue(d?: string | null) {
 .count {
   background: var(--surface-2);
   color: var(--muted);
-  border-radius: 20px;
+  border-radius: var(--r-lg);
   padding: 0 7px;
   font-size: 11px;
-}
-.group-empty {
-  padding: 0 16px 14px;
 }
 .list {
   list-style: none;
@@ -468,7 +502,7 @@ function overdue(d?: string | null) {
 .check {
   width: 22px;
   height: 22px;
-  border-radius: 7px;
+  border-radius: var(--r-sm);
   border: 1.5px solid var(--line-2);
   background: transparent;
   color: transparent;
@@ -480,7 +514,7 @@ function overdue(d?: string | null) {
 .check.checked {
   border-color: var(--green);
   background: var(--green);
-  color: #fff;
+  color: var(--on-primary);
 }
 .check:disabled {
   color: var(--muted);
@@ -517,7 +551,7 @@ function overdue(d?: string | null) {
   font-size: 11px;
   color: var(--muted);
   background: var(--surface-2);
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   padding: 1px 7px;
   font-variant-numeric: tabular-nums;
 }
@@ -544,7 +578,7 @@ function overdue(d?: string | null) {
   width: 36px;
   height: 36px;
   border: 0;
-  border-radius: 9px;
+  border-radius: var(--r-sm);
   background: transparent;
   color: var(--muted);
   font-size: 18px;
@@ -566,7 +600,7 @@ function overdue(d?: string | null) {
   min-height: 36px;
   padding: 6px 12px;
   border: 1px solid var(--line);
-  border-radius: 9px;
+  border-radius: var(--r-sm);
   background: var(--surface);
   color: var(--ink-2);
   font: inherit;
@@ -636,28 +670,27 @@ function overdue(d?: string | null) {
 
 @media (max-width: 860px) {
   .add {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: 8px;
     padding: 12px;
   }
-  .add-ico {
-    display: none;
+  .add-tools {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .due-label {
+    grid-column: 1 / -1;
+  }
+  .add-tools .btn {
+    min-height: 44px;
   }
   .add input[type='text'] {
-    grid-column: 1 / -1;
-    min-width: 0;
-    min-height: 44px;
-    padding: 8px 4px;
-    font-size: 16px;
-    border-bottom: 1px solid var(--line);
-    border-radius: 0;
+    padding: 8px 0;
+    font-size: 15px;
   }
   .add .due {
     width: 100%;
     min-width: 0;
     min-height: 44px;
-    font-size: 16px;
+    font-size: 15px;
     border: 1px solid var(--line);
     border-radius: var(--r-sm);
     background: var(--surface);
@@ -684,7 +717,7 @@ function overdue(d?: string | null) {
     width: 44px;
     height: 44px;
     border: 0;
-    border-radius: 10px;
+    border-radius: var(--r);
     background: transparent;
   }
   .check::before {
@@ -696,7 +729,7 @@ function overdue(d?: string | null) {
     height: 24px;
     transform: translate(-50%, -50%);
     border: 1.5px solid var(--line-2);
-    border-radius: 7px;
+    border-radius: var(--r-sm);
     background: transparent;
   }
   .check.checked::before {
@@ -707,14 +740,14 @@ function overdue(d?: string | null) {
     width: 44px;
     height: 44px;
     background: transparent;
-    color: #fff;
+    color: var(--on-primary);
   }
   .body {
     grid-column: 2;
     padding-top: 2px;
   }
   .text {
-    font-size: 14.5px;
+    font-size: 15px;
   }
   .row-menu {
     grid-column: 3;
@@ -733,12 +766,12 @@ function overdue(d?: string | null) {
   }
   .edit-text {
     min-height: 44px;
-    font-size: 16px;
+    font-size: 15px;
   }
   .edit-due,
   .edit-pri {
     min-height: 44px;
-    font-size: 16px;
+    font-size: 15px;
   }
   .edit-actions .btn {
     flex: 1;

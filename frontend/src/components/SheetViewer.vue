@@ -169,9 +169,9 @@ defineExpose({ toggleFullscreen: toggle })
   cursor: pointer;
 }
 .sheet-tab.on {
-  background: var(--accent, #2f6b4f);
-  border-color: var(--accent, #2f6b4f);
-  color: #fff;
+  background: var(--green);
+  border-color: var(--green);
+  color: var(--on-primary);
 }
 .sheet-table {
   border-collapse: collapse;
@@ -196,7 +196,7 @@ defineExpose({ toggleFullscreen: toggle })
   text-align: left;
 }
 .sheet-table tbody tr:nth-child(even) td {
-  background: rgba(0, 0, 0, 0.015);
+  background: var(--surface-2);
 }
 .sheet-table .row-no {
   position: sticky;

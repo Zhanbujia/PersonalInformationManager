@@ -1,60 +1,39 @@
 import { defineStore } from 'pinia'
+import { DEFAULT_THEME_ID, themeRegistry, type ThemeMode, type ResolvedTheme } from '../theme'
+import { createThemeRuntime, type ThemeState } from '../theme/runtime'
 
-export type ThemeMode = 'light' | 'dark' | 'system'
+export type { ThemeMode } from '../theme/contract'
 
-const KEY = 'pim.theme'
-
-/** 读系统偏好。SSR 不存在，但这里只跑在浏览器，直接读 matchMedia。 */
-function systemPrefersDark(): boolean {
-  return window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false
-}
-
-function resolve(mode: ThemeMode): 'light' | 'dark' {
-  return mode === 'system' ? (systemPrefersDark() ? 'dark' : 'light') : mode
-}
-
-function apply(mode: ThemeMode) {
-  const theme = resolve(mode)
-  document.documentElement.dataset.theme = theme
-  // Element Plus 的暗色变量挂载在 html.dark 上，同步一下，弹窗/消息也跟着换肤
-  document.documentElement.classList.toggle('dark', theme === 'dark')
-  // 让浏览器原生控件（滚动条、表单）也跟着换肤
-  document.documentElement.style.colorScheme = theme
+const runtimes = new WeakMap<object, ReturnType<typeof createThemeRuntime>>()
+function runtime(state: ThemeState) {
+  let instance = runtimes.get(state)
+  if (!instance) {
+    let storage: Storage | undefined
+    let media: MediaQueryList | undefined
+    try { storage = window.localStorage } catch { /* 某些 WebView 禁用存储。 */ }
+    try { media = window.matchMedia?.('(prefers-color-scheme: dark)') } catch { /* 无系统偏好时使用浅色。 */ }
+    instance = createThemeRuntime(themeRegistry, state, { root: document.documentElement, storage, media })
+    runtimes.set(state, instance)
+  }
+  return instance
 }
 
 export const useThemeStore = defineStore('theme', {
   state: () => ({
+    themeId: DEFAULT_THEME_ID,
     mode: 'system' as ThemeMode,
-    /** 实际生效的主题，供界面显示当前状态 */
-    resolved: 'light' as 'light' | 'dark',
+    resolved: 'light' as ResolvedTheme,
+    storageWarning: false,
   }),
-
+  getters: {
+    availableThemes: () => themeRegistry.availableThemes,
+  },
   actions: {
-    init() {
-      const saved = localStorage.getItem(KEY) as ThemeMode | null
-      this.mode = saved === 'light' || saved === 'dark' || saved === 'system' ? saved : 'system'
-      this.applyMode()
-
-      // 跟随系统时，系统切换要实时生效
-      window.matchMedia?.('(prefers-color-scheme: dark)').addEventListener('change', () => {
-        if (this.mode === 'system') this.applyMode()
-      })
-    },
-
-    applyMode() {
-      apply(this.mode)
-      this.resolved = resolve(this.mode)
-    },
-
-    setMode(mode: ThemeMode) {
-      this.mode = mode
-      localStorage.setItem(KEY, mode)
-      this.applyMode()
-    },
-
-    /** 在明暗之间切换（system 视为当前生效值取反） */
-    toggle() {
-      this.setMode(this.resolved === 'dark' ? 'light' : 'dark')
-    },
+    init() { runtime(this).init() },
+    applyMode() { runtime(this).applyMode() },
+    setMode(mode: ThemeMode) { runtime(this).setMode(mode) },
+    setTheme(id: string) { runtime(this).setTheme(id) },
+    toggle() { runtime(this).toggle() },
+    dispose() { runtimes.get(this)?.dispose(); runtimes.delete(this) },
   },
 })

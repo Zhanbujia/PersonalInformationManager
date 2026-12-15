@@ -68,3 +68,31 @@ def decode_token(token: str, secret: str, alg: str = "HS256") -> UUID:
         raise Unauthenticated("登录已过期，请重新登录") from exc
     except (jwt.InvalidTokenError, KeyError, ValueError) as exc:
         raise Unauthenticated("凭证无效") from exc
+
+
+# --------------------------------------------------------------- 能力串签名
+
+_CAPABILITY_LEN = 32
+
+
+def sign_capability(scope: str, value: str, secret: str) -> str:
+    """给「没法带 Authorization 头」的资源签一个能力串。
+
+    用途只有一处：笔记插图的 `<img src>`。浏览器加载图片时不会附带 Bearer 头，
+    所以图片必须能靠 URL 自己证明「我有权看这一张」。
+
+    刻意**不复用用户的 JWT**：
+    - URL 会进 nginx access log、浏览器历史、Referer，放 JWT 等于把整站权限写进日志；
+    - 能力串只绑定 `(scope, 资源 id)`，泄漏的范围就是这一张图，换不到任何接口。
+
+    签名是确定性的（不带时效），因为图片会被写进正文长期保存，
+    带时效的 URL 存进 HTML 后过一天就全变裂图。
+    """
+    msg = f"{scope}:{value}".encode()
+    return hmac.new(secret.encode(), msg, hashlib.sha256).hexdigest()[:_CAPABILITY_LEN]
+
+
+def verify_capability(scope: str, value: str, sig: str, secret: str) -> bool:
+    if not sig:
+        return False
+    return hmac.compare_digest(sign_capability(scope, value, secret), sig)

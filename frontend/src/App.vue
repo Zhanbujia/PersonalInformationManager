@@ -1,12 +1,17 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, provide, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { ElDialog } from 'element-plus'
 import AppIcon from '@/components/AppIcon.vue'
 import CommandPalette from '@/components/CommandPalette.vue'
+import ConnectionBanner from '@/components/ConnectionBanner.vue'
 import ImportStatus from '@/components/ImportStatus.vue'
+import ThemeSwitcher from '@/components/ThemeSwitcher.vue'
+import ThemeArtwork from '@/components/ThemeArtwork.vue'
 import { getToken } from '@/api/client'
 import { isNativeApp, prettyApiBase, serverDisplayName } from '@/api/endpoint'
 import { closeRegisteredLayer, installBackHandler } from '@/native/back'
+import { installKeyboardReveal } from '@/native/keyboard'
 import { syncStatusBar } from '@/native/system'
 import { useAuthStore } from '@/stores/auth'
 import { useLibraryStore } from '@/stores/library'
@@ -21,6 +26,7 @@ const route = useRoute()
 const router = useRouter()
 
 const paletteOpen = ref(false)
+const appearanceOpen = ref(false)
 
 /** 刷新页面时 token 还在、用户信息未回来：先按"已登录"渲染骨架，避免闪一下登录页。 */
 const booting = computed(() => !auth.ready && !!getToken())
@@ -45,6 +51,7 @@ const navGroups = [
     items: [
       { name: 'capture', label: '记一笔', icon: 'pen' },
       { name: 'inbox', label: '备忘录', icon: 'inbox', badge: 'records' },
+      { name: 'notebooks', label: '笔记', icon: 'book' },
     ],
   },
   {
@@ -67,20 +74,47 @@ const title = computed(() => (route.meta.title as string) || '拾穗')
 const subtitle = computed(() => (route.meta.sub as string) || '')
 
 /**
- * 移动端底部标签栏：今日 / 资料库 / 问一句 / 记一笔 / 备忘录。
- * 待办、回顾这类低频入口留在抽屉里（抽屉是完整导航，功能不会丢）。
+ * 移动端底部标签栏：今日 / 资料库 / 问一句 / 记一笔 / 笔记。
+ *
+ * 只放 5 格：第 6 格会把每格压到 65px 以下，拇指点不准。
+ * 因此「笔记」替换了「备忘录」——碎片仍能从「记一笔」和抽屉进，长文没有别的入口。
+ * 待办、回顾、备忘录这类低频入口留在抽屉里（抽屉是完整导航，功能不会丢）。
  */
 const tabItems: { name: string; label: string; icon: string; badge?: string }[] = [
   { name: 'today', label: '今日', icon: 'home' },
   { name: 'library', label: '资料库', icon: 'folder' },
   { name: 'ask', label: '问一句', icon: 'chat' },
   { name: 'capture', label: '记一笔', icon: 'pen' },
-  { name: 'inbox', label: '备忘录', icon: 'inbox' },
+  { name: 'notebooks', label: '笔记', icon: 'book' },
 ]
 
 /** 移动端抽屉：完整导航 + 外观 + 退出 */
 const drawerOpen = ref(false)
 provide('openNavigation', () => { drawerOpen.value = true })
+
+/**
+ * 桌面侧栏折叠：只留图标窄条（76px），给正文腾出位置。
+ * 状态存本机，刷新/重开保持；手机上侧栏整块隐藏走抽屉，不受这个值影响。
+ */
+const SIDEBAR_KEY = 'pim.sidebar.collapsed'
+const sidebarCollapsed = ref(readSidebarCollapsed())
+
+function readSidebarCollapsed(): boolean {
+  try {
+    return localStorage.getItem(SIDEBAR_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+function toggleSidebar() {
+  sidebarCollapsed.value = !sidebarCollapsed.value
+  try {
+    localStorage.setItem(SIDEBAR_KEY, sidebarCollapsed.value ? '1' : '0')
+  } catch {
+    /* 存储不可用就只保留当前会话状态 */
+  }
+}
 
 // 换页就收起抽屉，避免遮罩留在新页面上
 watch(
@@ -121,7 +155,7 @@ onMounted(() => {
   void syncStatusBar(theme.resolved === 'dark')
 
   // 返回键分层：先关浮层（抽屉 / 命令面板 / 导入状态 / 页面自注册的详情层），
-  // 再回上一页，最后退出
+  // 再回上一页，最后退到后台
   disposeBack = installBackHandler({
     closeTopLayer: () => {
       if (drawerOpen.value) return (drawerOpen.value = false), true
@@ -131,13 +165,41 @@ onMounted(() => {
     },
     canGoBack: () => !!window.history.state?.back,
   })
+
+  disposeKeyboard = installKeyboardReveal()
+  document.addEventListener('visibilitychange', onVisibilityChange)
 })
 
 let disposeBack: (() => void) | undefined
+let disposeKeyboard: (() => void) | undefined
 onUnmounted(() => {
   window.removeEventListener('keydown', onKeydown)
   disposeBack?.()
+  disposeKeyboard?.()
+  document.removeEventListener('visibilitychange', onVisibilityChange)
 })
+
+/**
+ * 回到前台时轻量刷新。
+ *
+ * APP 被切到后台可能几小时，回来还是旧数字会让人以为没同步。
+ * 但每次切回都请求又太吵，所以只处理"离开超过 90 秒"的情况，且只刷概览徽记；
+ * 页面自己的数据由各页面决定（「问一句」与「回顾」已有各自的恢复逻辑）。
+ */
+const STALE_MS = 90_000
+let hiddenAt = 0
+
+function onVisibilityChange() {
+  if (document.visibilityState === 'hidden') {
+    hiddenAt = Date.now()
+    return
+  }
+  if (!hiddenAt) return
+  const away = Date.now() - hiddenAt
+  hiddenAt = 0
+  if (away < STALE_MS || !auth.isLoggedIn) return
+  void overview.fetch()
+}
 
 // 主题变化时同步状态栏文字明暗（原生壳）
 watch(
@@ -191,17 +253,31 @@ function logout() {
 </script>
 
 <template>
+  <!-- 离线/恢复提示：固定定位，不参与布局 -->
+  <ConnectionBanner />
+
   <!-- 登录页不套外壳 -->
   <RouterView v-if="!showShell" />
 
-  <div v-else class="app">
-    <aside class="sidebar">
+  <div v-else class="app" :class="{ 'sidebar-mini': sidebarCollapsed }">
+    <aside id="app-sidebar" class="sidebar">
       <div class="brand">
         <div class="brand-mark">拾</div>
         <div class="brand-text">
           <div class="brand-name">拾穗</div>
           <div class="brand-sub">个人信息管家</div>
         </div>
+        <button
+          class="sidebar-toggle"
+          type="button"
+          :aria-expanded="!sidebarCollapsed"
+          aria-controls="app-sidebar"
+          :title="sidebarCollapsed ? '展开侧栏' : '收起侧栏'"
+          :aria-label="sidebarCollapsed ? '展开侧栏' : '收起侧栏'"
+          @click="toggleSidebar"
+        >
+          <AppIcon :name="sidebarCollapsed ? 'right' : 'left'" :size="15" />
+        </button>
       </div>
 
       <nav class="nav" aria-label="主导航">
@@ -214,9 +290,11 @@ function logout() {
             class="nav-item"
             :class="{ active: route.name === item.name }"
             :aria-current="route.name === item.name ? 'page' : undefined"
+            :aria-label="item.label"
+            :title="sidebarCollapsed ? item.label : undefined"
           >
             <AppIcon :name="item.icon" :size="18" />
-            <span>{{ item.label }}</span>
+            <span class="nav-label">{{ item.label }}</span>
             <span
               v-if="item.badge && badgeCount(item.badge) > 0"
               class="nav-badge"
@@ -228,7 +306,11 @@ function logout() {
         </div>
       </nav>
 
+      <div class="sidebar-art" aria-hidden="true"><ThemeArtwork v-if="!sidebarCollapsed" variant="sidebar" /></div>
       <div class="nav-foot">
+        <button class="appearance-entry" :title="sidebarCollapsed ? '外观设置' : undefined" aria-label="外观设置" @click="appearanceOpen = true">
+          <AppIcon name="sun" :size="18" /><span v-if="!sidebarCollapsed">外观与主题</span>
+        </button>
         <div class="user-card">
           <div class="avatar">{{ initials }}</div>
           <div class="user-text">
@@ -242,8 +324,13 @@ function logout() {
       </div>
     </aside>
 
-    <main class="main" :class="{ 'main-chat': route.path === '/ask' }">
-      <header class="topbar">
+    <main
+      class="main workspace-paper"
+      :class="{ 'main-chat': route.path === '/ask', 'main-fill': route.name === 'notebooks' }"
+    >
+      <span class="paper-binding" aria-hidden="true"></span>
+      <span class="paper-edge" aria-hidden="true"></span>
+      <header class="topbar workspace-topbar">
         <button
           class="m-menu"
           aria-label="打开菜单"
@@ -264,14 +351,6 @@ function logout() {
             <AppIcon name="search" :size="16" />
             <span>搜索或跳转</span>
             <span class="kbd">⌘K</span>
-          </button>
-          <button
-            class="icon-btn"
-            :title="theme.resolved === 'dark' ? '切换到浅色' : '切换到深色'"
-            :aria-label="theme.resolved === 'dark' ? '切换到浅色' : '切换到深色'"
-            @click="theme.toggle()"
-          >
-            <AppIcon :name="theme.resolved === 'dark' ? 'sun' : 'moon'" :size="17" />
           </button>
           <div class="avatar top-avatar" :title="auth.user?.email">{{ initials }}</div>
         </div>
@@ -308,6 +387,11 @@ function logout() {
     </main>
 
     <CommandPalette v-model="paletteOpen" />
+    <ElDialog v-model="appearanceOpen" title="外观与主题" width="min(720px, calc(100vw - 24px))" top="5vh" append-to-body class="appearance-dialog">
+      <p class="appearance-intro">选择属于你的工作空间。切换立即生效，不会离开当前页面。</p>
+      <ThemeSwitcher />
+      <template #footer><button class="btn primary" @click="appearanceOpen = false">完成</button></template>
+    </ElDialog>
 
     <!-- 移动端抽屉：侧栏收起后的完整导航 -->
     <Teleport to="body">
@@ -346,14 +430,11 @@ function logout() {
             </nav>
 
             <div class="drawer-foot">
+              <button class="drawer-row" @click="drawerOpen = false; appearanceOpen = true"><AppIcon name="sun" :size="18" /><span>外观与主题</span></button>
               <button v-if="native" class="drawer-row" :title="serverHost" @click="switchServer">
                 <AppIcon name="link" :size="18" />
                 <span class="drawer-server">{{ serverLabel }}</span>
                 <span class="drawer-switch">切换</span>
-              </button>
-              <button class="drawer-row" @click="theme.toggle()">
-                <AppIcon :name="theme.resolved === 'dark' ? 'sun' : 'moon'" :size="18" />
-                <span>{{ theme.resolved === 'dark' ? '切换到浅色' : '切换到深色' }}</span>
               </button>
               <div class="drawer-user">
                 <div class="avatar">{{ initials }}</div>
@@ -375,12 +456,18 @@ function logout() {
 
 <style scoped>
 .app {
+  /* 侧栏宽度走变量：折叠只改这一个值，正文栅格自动让位 */
+  --sidebar-w: 236px;
   display: grid;
-  grid-template-columns: 236px minmax(0, 1fr);
+  grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
   /* 锁死 grid 行高：否则内容（如问一句的历史列表）会把行撑高，
      导致 .viewport 超出视口、输入框被挤到屏幕外 */
   grid-template-rows: 100%;
   height: 100vh;
+  transition: grid-template-columns 0.22s cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+.app.sidebar-mini {
+  --sidebar-w: 76px;
 }
 
 /* ---------------- 侧栏 ---------------- */
@@ -399,7 +486,7 @@ function logout() {
   position: absolute;
   inset: 0;
   pointer-events: none;
-  background: radial-gradient(520px 280px at -10% 0%, rgba(255, 255, 255, 0.08), transparent 62%);
+  background: radial-gradient(520px 280px at -10% 0%, var(--theme-sidebar-hover), transparent 62%);
 }
 
 .brand {
@@ -410,12 +497,39 @@ function logout() {
   align-items: center;
   padding: 2px 8px;
 }
+.brand-text {
+  min-width: 0;
+}
+
+/* 折叠开关：跟品牌同一行，贴最右；折叠后换到品牌下方居中（见 .sidebar-mini） */
+.sidebar-toggle {
+  margin-left: auto;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 1px solid var(--theme-sidebar-hover);
+  border-radius: 8px;
+  background: var(--theme-sidebar-hover);
+  color: var(--theme-sidebar-muted);
+  transition: color 0.12s, background 0.12s, border-color 0.12s;
+}
+.sidebar-toggle:hover {
+  color: var(--theme-sidebar-text);
+  background: var(--theme-sidebar-hover);
+  border-color: var(--line);
+}
+.sidebar-toggle:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 2px;
+}
 .brand-mark {
   width: 36px;
   height: 36px;
   border-radius: 11px;
-  background: linear-gradient(145deg, #e2d3ad, #b08145);
-  color: #1d3a2c;
+  background: var(--gold-soft);
+  color: var(--gold-ink);
   display: grid;
   place-items: center;
   font-weight: 700;
@@ -429,7 +543,7 @@ function logout() {
 }
 .brand-sub {
   font-size: 10.5px;
-  color: rgba(243, 239, 228, 0.55);
+  color: var(--theme-sidebar-muted);
   margin-top: 1px;
 }
 
@@ -438,9 +552,12 @@ function logout() {
   z-index: 1;
   display: flex;
   flex-direction: column;
-  gap: 15px;
+  flex: 1;
+  min-height: 0;
+  gap: 12px;
   overflow-y: auto;
-  padding-right: 2px;
+  scrollbar-width: thin;
+  padding: 2px 2px 8px 0;
 }
 .nav-group {
   display: flex;
@@ -448,29 +565,31 @@ function logout() {
   gap: 2px;
 }
 .nav-title {
-  font-size: 10px;
+  font-size: 12px;
   letter-spacing: 1.2px;
-  color: rgba(243, 239, 228, 0.42);
+  color: var(--theme-sidebar-muted);
   padding: 0 10px;
   margin-bottom: 4px;
 }
 .nav-item {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 10px;
   padding: 8px 10px;
   border-radius: 9px;
-  color: rgba(243, 239, 228, 0.76);
-  font-size: 13px;
+  color: var(--theme-sidebar-text);
+  font-size: 14px;
+  min-height: 40px;
   transition: background 0.12s, color 0.12s;
 }
 .nav-item:hover {
-  background: rgba(255, 255, 255, 0.07);
-  color: #fff;
+  background: var(--theme-sidebar-hover);
+  color: var(--theme-sidebar-text);
 }
 .nav-item.active {
-  background: rgba(255, 255, 255, 0.11);
-  color: #fff;
+  background: var(--theme-sidebar-selected);
+  color: var(--theme-sidebar-text);
   box-shadow: inset 3px 0 0 var(--gold);
 }
 .nav-badge {
@@ -478,16 +597,86 @@ function logout() {
   font-size: 10.5px;
   padding: 1px 6px;
   border-radius: 20px;
-  background: rgba(255, 255, 255, 0.13);
-  color: rgba(255, 255, 255, 0.85);
+  background: var(--theme-sidebar-selected);
+  color: var(--theme-sidebar-text);
   font-variant-numeric: tabular-nums;
 }
 .nav-badge.warn {
-  background: rgba(210, 163, 106, 0.22);
-  color: #e8cfa6;
+  background: var(--warn-soft);
+  color: var(--warn);
 }
 
+/* ------- 折叠态：只留 18px 图标，标签/分组名收起，徽记变成小圆点 ------- */
+.sidebar-mini .sidebar {
+  gap: 12px;
+  padding: 20px 10px 14px;
+}
+/* 76px 宽放不下「图标 + 开关」并排，让开关换到品牌标记下面居中 */
+.sidebar-mini .brand {
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  padding: 2px 0;
+}
+.sidebar-mini .sidebar-toggle {
+  margin-left: 0;
+}
+.sidebar-mini .brand-text {
+  display: none;
+}
+.sidebar-mini .nav {
+  gap: 10px;
+  padding-right: 0;
+}
+.sidebar-mini .nav-title {
+  display: none;
+}
+.sidebar-mini .nav-group {
+  gap: 4px;
+}
+.sidebar-mini .nav-item {
+  justify-content: center;
+  gap: 0;
+  padding: 10px 0;
+}
+.sidebar-mini .nav-label {
+  display: none;
+}
+.sidebar-mini .nav-badge {
+  position: absolute;
+  top: 5px;
+  right: 7px;
+  width: 6px;
+  height: 6px;
+  padding: 0;
+  border-radius: 50%;
+  font-size: 0;
+  line-height: 0;
+  overflow: hidden;
+}
+.sidebar-mini .nav-item.active {
+  box-shadow: inset 0 0 0 1px var(--theme-sidebar-hover);
+}
+.sidebar-mini .user-card {
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 0;
+}
+.sidebar-mini .user-text {
+  display: none;
+}
+.sidebar-mini .logout {
+  margin-left: 0;
+}
+
+.sidebar-art { position: absolute; bottom: 126px; right: 4px; width: 138px; opacity: .82; pointer-events: none; }
+.appearance-entry { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 42px; padding: 8px 10px; margin-bottom: 8px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--forest); color: var(--forest-ink); font: inherit; font-size: 14px; text-align: left; }
+.appearance-entry:hover { background: var(--theme-sidebar-hover); }
+.sidebar-mini .appearance-entry { justify-content: center; padding-inline: 0; }
+.appearance-intro { margin: 0 0 24px; color: var(--muted); font-size: 14px; line-height: 1.7; }
+@media (max-height: 740px) { .sidebar-art { display: none; } }
 .nav-foot {
+  flex-shrink: 0;
   position: relative;
   z-index: 1;
   margin-top: auto;
@@ -498,14 +687,14 @@ function logout() {
   gap: 9px;
   padding: 9px 10px;
   border-radius: 11px;
-  background: rgba(255, 255, 255, 0.06);
+  background: var(--theme-sidebar-hover);
 }
 .user-text {
   min-width: 0;
 }
 .user-name {
   font-size: 12.5px;
-  color: rgba(243, 239, 228, 0.9);
+  color: var(--theme-sidebar-text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -513,15 +702,15 @@ function logout() {
 }
 .user-role {
   font-size: 10.5px;
-  color: rgba(243, 239, 228, 0.45);
+  color: var(--theme-sidebar-muted);
 }
 .avatar {
   width: 30px;
   height: 30px;
   border-radius: 50%;
   flex-shrink: 0;
-  background: linear-gradient(135deg, #2f6b4f, #b08145);
-  color: #fff;
+  background: var(--green);
+  color: var(--on-primary);
   display: grid;
   place-items: center;
   font-size: 12px;
@@ -531,15 +720,15 @@ function logout() {
   margin-left: auto;
   border: none;
   background: none;
-  color: rgba(243, 239, 228, 0.55);
+  color: var(--theme-sidebar-muted);
   padding: 4px;
   border-radius: 6px;
   display: grid;
   place-items: center;
 }
 .logout:hover {
-  color: #fff;
-  background: rgba(255, 255, 255, 0.1);
+  color: var(--theme-sidebar-text);
+  background: var(--theme-sidebar-hover);
 }
 
 /* ---------------- 主区 ---------------- */
@@ -620,6 +809,17 @@ function logout() {
   overflow: hidden;
   display: flex;
   flex-direction: column;
+}
+/* 笔记页：自己管滚动（左列表 + 右正文各滚各的），外壳不能再给 padding 和滚动 */
+.main-fill .viewport {
+  padding: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.main-fill .viewport > :deep(*) {
+  flex: 1;
+  min-height: 0;
 }
 .main-chat .viewport > :deep(.ask) {
   flex: 1;
@@ -782,7 +982,7 @@ function logout() {
     padding: 0 4px;
     border-radius: 20px;
     background: var(--gold);
-    color: #fff;
+    color: var(--theme-sidebar-text);
     font-size: 9.5px;
     font-weight: 600;
     line-height: 15px;
@@ -826,7 +1026,7 @@ function logout() {
   position: fixed;
   inset: 0;
   z-index: 1100;
-  background: rgba(20, 30, 24, 0.42);
+  background: var(--overlay);
 }
 .drawer {
   position: absolute;
@@ -861,7 +1061,7 @@ function logout() {
   height: 34px;
   border: none;
   border-radius: 9px;
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--theme-sidebar-hover);
   color: inherit;
 }
 .drawer-nav {
@@ -877,7 +1077,7 @@ function logout() {
 .drawer-title {
   font-size: 10px;
   letter-spacing: 1.2px;
-  color: rgba(243, 239, 228, 0.45);
+  color: var(--theme-sidebar-muted);
   padding: 0 10px 4px;
 }
 .drawer-item {
@@ -886,15 +1086,15 @@ function logout() {
   gap: 10px;
   padding: 11px 10px;
   border-radius: 9px;
-  color: rgba(243, 239, 228, 0.82);
+  color: var(--theme-sidebar-text);
   font-size: 14px;
 }
 .drawer-item:active {
-  background: rgba(255, 255, 255, 0.07);
+  background: var(--theme-sidebar-hover);
 }
 .drawer-item.active {
-  background: rgba(255, 255, 255, 0.12);
-  color: #fff;
+  background: var(--theme-sidebar-selected);
+  color: var(--theme-sidebar-text);
   box-shadow: inset 3px 0 0 var(--gold);
 }
 .drawer-badge {
@@ -902,8 +1102,8 @@ function logout() {
   font-size: 10.5px;
   padding: 1px 6px;
   border-radius: 20px;
-  background: rgba(255, 255, 255, 0.14);
-  color: #fff;
+  background: var(--theme-sidebar-hover);
+  color: var(--theme-sidebar-text);
 }
 .drawer-foot {
   margin-top: auto;
@@ -919,7 +1119,7 @@ function logout() {
   padding: 11px 10px;
   border: none;
   border-radius: 9px;
-  background: rgba(255, 255, 255, 0.06);
+  background: var(--theme-sidebar-hover);
   color: inherit;
   font-size: 13.5px;
 }
@@ -929,7 +1129,7 @@ function logout() {
   gap: 9px;
   padding: 9px 10px;
   border-radius: 11px;
-  background: rgba(255, 255, 255, 0.06);
+  background: var(--theme-sidebar-hover);
 }
 /* 原生壳：抽屉里显示当前服务器，点一下回登录页换地址 */
 .drawer-row .drawer-server {
@@ -940,14 +1140,14 @@ function logout() {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: rgba(243, 239, 228, 0.72);
+  color: var(--theme-sidebar-muted);
 }
 .drawer-row .drawer-switch {
   flex-shrink: 0;
   font-size: 11.5px;
   padding: 1px 8px;
   border-radius: 20px;
-  background: rgba(255, 255, 255, 0.12);
+  background: var(--theme-sidebar-selected);
 }
 
 .drawer-enter-active,
@@ -965,5 +1165,13 @@ function logout() {
 .drawer-enter-from .drawer,
 .drawer-leave-to .drawer {
   transform: translateX(-100%);
+}
+
+/* 系统要求减少动效时不做宽度动画，直接切换 */
+@media (prefers-reduced-motion: reduce) {
+  .app,
+  .sidebar-toggle {
+    transition: none;
+  }
 }
 </style>

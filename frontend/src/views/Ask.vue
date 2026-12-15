@@ -82,14 +82,77 @@ function onSessionPageSize(size: number): void {
   sessionPage.value = 1
 }
 
-// 知识范围：全部 / 指定分类（含子孙，后端展开）。用全部文件/分类做扁平选项，缩进表示层级。
-const scopeOptions = computed(() => {
-  const base = [{ id: null as string | null, name: '全部知识（不限分类）', depth: 0 }]
-  const items = [...libraryStore.collections]
-    .sort((a, b) => (a.depth ?? 0) - (b.depth ?? 0) || a.name.localeCompare(b.name, 'zh'))
-    .map((c) => ({ id: c.id, name: c.name, depth: c.depth ?? 0 }))
-  return [...base, ...items]
+const scopeOpen = ref(false)
+const scopeQuery = ref('')
+const scopeBtn = ref<HTMLButtonElement | null>(null)
+const scopeTreeRef = ref<{ filter: (v: string) => void } | null>(null)
+const scopeValue = computed({
+  get: () => scopeId.value ?? '__all__',
+  set: (value: string) => { scopeId.value = value === '__all__' ? null : value },
 })
+const scopeLabel = computed(() => {
+  if (!scopeId.value) return '全部知识'
+  return libraryStore.collections.find((c) => c.id === scopeId.value)?.name || '全部知识'
+})
+
+type ScopeNode = { value: string; label: string; path: string; children?: ScopeNode[] }
+
+// 保留真实文件夹层级；路径参与搜索，孤立或循环分类也不会丢失。
+const scopeTree = computed<ScopeNode[]>(() => {
+  const sorted = [...libraryStore.collections].sort((a, b) => a.name.localeCompare(b.name, 'zh'))
+  const byId = new Map(sorted.map((c) => [c.id, c]))
+  const children = new Map<string, typeof sorted>()
+  for (const c of sorted) {
+    if (!c.parentId) continue
+    const siblings = children.get(c.parentId) ?? []
+    siblings.push(c)
+    children.set(c.parentId, siblings)
+  }
+  const visited = new Set<string>()
+  function walk(c: typeof sorted[number], ancestors: string[]): ScopeNode {
+    visited.add(c.id)
+    const path = [...ancestors, c.name]
+    const node: ScopeNode = { value: c.id, label: c.name, path: path.join(' / ') }
+    const nested: ScopeNode[] = []
+    for (const child of children.get(c.id) ?? []) {
+      if (!visited.has(child.id)) nested.push(walk(child, path))
+    }
+    if (nested.length) node.children = nested
+    return node
+  }
+  const roots: ScopeNode[] = [{ value: '__all__', label: '全部知识', path: '全部知识 / 不限分类' }]
+  for (const c of [...sorted.filter((c) => !c.parentId || !byId.has(c.parentId)), ...sorted]) {
+    if (!visited.has(c.id)) roots.push(walk(c, []))
+  }
+  return roots
+})
+
+function filterScope(query: string, data: ScopeNode) {
+  return data.path.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())
+}
+
+// 分类层级默认全展开，让父子关系在浮层里一眼可见。
+const scopeExpanded = computed(() => scopeTree.value.map((node) => node.value))
+
+function pickScope(data: ScopeNode) {
+  scopeValue.value = data.value
+  scopeOpen.value = false
+}
+
+watch(scopeQuery, (value) => { scopeTreeRef.value?.filter(value) })
+watch(scopeOpen, (open) => {
+  if (open) {
+    historyOpen.value = false
+    scopeQuery.value = ''
+    scopeTreeRef.value?.filter('')
+  }
+})
+
+// ElPopover 的触发器会覆盖自定义 aria-*；在渲染后显式同步展开状态，保证读屏可用。
+watch(scopeOpen, (open) => {
+  scopeBtn.value?.setAttribute('aria-expanded', String(open))
+  scopeBtn.value?.setAttribute('aria-haspopup', 'dialog')
+}, { flush: 'post', immediate: true })
 
 function syncMobile() {
   mobile.value = mobileQuery.matches
@@ -109,6 +172,7 @@ function onOutsidePointerDown(e: PointerEvent): void {
 }
 
 function closeTopLayer() {
+  if (scopeOpen.value) { scopeOpen.value = false; return true }
   if (previewOpen.value) { previewOpen.value = false; return true }
   if (active.value) { active.value = null; return true }
   if (historyOpen.value) { closeHistory(); return true }
@@ -440,14 +504,13 @@ function fmtTime(s: string) {
       :class="{ open: historyOpen }"
       :role="mobile ? 'dialog' : undefined"
       :aria-modal="mobile && historyOpen ? true : undefined"
-      :inert="mobile && !historyOpen"
+      :inert="!historyOpen"
       aria-label="历史对话"
     >
       <div class="rail-head">
-        <span>历史对话</span>
+        <span>历史对话 <span class="rail-total">{{ store.sessions.length }}</span></span>
         <button ref="historyClose" class="icon-btn history-close" aria-label="关闭历史对话" @click="closeHistory"><AppIcon name="x" :size="20" /></button>
       </div>
-      <button class="btn new-chat" :disabled="navigationBusy" @click="newSession"><AppIcon name="plus" :size="18" /> 新对话</button>
       <div class="session-list">
         <div
           v-for="s in pagedSessions"
@@ -493,19 +556,22 @@ function fmtTime(s: string) {
           <span v-if="store.sessions.length" class="history-count">{{ store.sessions.length }}</span>
           <AppIcon name="chevron" :size="13" class="history-caret" />
         </button>
-        <div class="head-title"><span class="chat-title">{{ store.currentTitle || '问一句' }}</span><span class="head-subtitle">拾穗 · 你的记忆有回响</span></div>
-        <button class="icon-btn" :disabled="navigationBusy" aria-label="新对话" title="新对话" @click="newSession"><AppIcon name="pen" :size="21" /></button>
+        <div v-if="store.currentTitle" class="head-title"><span class="chat-title" :title="store.currentTitle">{{ store.currentTitle }}</span></div>
+        <span v-else class="head-hint">从你的记录里找答案，答案带来源</span>
+        <button class="icon-btn new-session-trigger" :disabled="navigationBusy" aria-label="新对话" title="新对话" @click="newSession"><AppIcon name="plus" :size="17" /><span>新对话</span></button>
       </header>
 
       <div ref="scroller" class="thread" :aria-busy="switching" @scroll.passive="onScroll">
         <div class="thread-content">
         <div v-if="!store.messages.length" class="intro">
-          <div class="intro-ico"><AppIcon name="spark" :size="20" /></div>
-          <h1 class="intro-title">让记下来的，都能想起来</h1>
-          <p class="lead">问问拾穗，从你的记录里找答案。<br />也可以带上文档或图片，引用来源随时可查。</p>
-          <div class="examples">
-            <button v-for="ex in examples" :key="ex" class="example" @click="askExample(ex)">
-              {{ ex }}
+          <div class="intro-eyebrow"><span class="intro-ico"><AppIcon name="spark" :size="17" /></span>拾穗 · 你的记忆有回响</div>
+          <h2 class="intro-title">让记下来的，<br />都能想起来</h2>
+          <p class="lead">从你的记录里找答案，带着来源继续思考。<br />也可以附上文档或图片，一起聊聊。</p>
+          <div class="examples" aria-label="试着这样问">
+            <span class="examples-label">试着这样问</span>
+            <button v-for="(ex, index) in examples" :key="ex" class="example" :disabled="sending || store.streaming || uploading || switching" @click="askExample(ex)">
+              <AppIcon :name="index === 0 ? 'clock' : index === 1 ? 'spark' : 'check'" :size="16" />
+              <span class="example-copy"><span>{{ ex }}</span><span class="example-hint">{{ index === 0 ? '梳理近况，串联零散记录' : index === 1 ? '从收藏里发现新的连接' : '找回计划，继续下一步' }}</span></span><AppIcon name="up" :size="14" class="example-arrow" />
             </button>
           </div>
         </div>
@@ -644,15 +710,64 @@ function fmtTime(s: string) {
           @input="autoGrow"
         />
         <div class="input-row">
-          <div class="scope-field" :class="{ 'is-scoped': scopeId }" title="知识范围：所选分类及其子分类">
-            <AppIcon name="folder" :size="15" class="scope-ico" />
-            <select v-model="scopeId" class="scope-select" aria-label="知识范围（包含子分类）" :disabled="sending || store.streaming || switching">
-              <option v-for="o in scopeOptions" :key="o.id ?? 'all'" :value="o.id">
-                {{ o.id === null ? '全部知识' : '　'.repeat(o.depth) + o.name }}
-              </option>
-            </select>
-            <AppIcon name="chevron" :size="14" class="scope-caret" />
-          </div>
+          <el-popover
+            v-model:visible="scopeOpen"
+            placement="top-start"
+            :width="318"
+            trigger="click"
+            :show-arrow="false"
+            :offset="10"
+            popper-class="ask-scope-popper"
+            :teleported="true"
+            :disabled="sending || store.streaming || switching"
+          >
+            <template #reference>
+              <button
+                ref="scopeBtn"
+                type="button"
+                class="scope-field"
+                :class="{ 'is-scoped': scopeId, on: scopeOpen }"
+                :aria-expanded="scopeOpen ? 'true' : 'false'"
+                aria-haspopup="dialog"
+                :aria-label="`知识范围：${scopeLabel}，点击选择分类`"
+                :title="`知识范围：${scopeLabel}（自动包含子分类）`"
+                :disabled="sending || store.streaming || switching"
+              >
+                <AppIcon name="folder" :size="15" class="scope-ico" />
+                <span class="scope-label">{{ scopeLabel }}</span>
+                <AppIcon name="chevron" :size="12" class="scope-caret" />
+              </button>
+            </template>
+            <div class="scope-panel" role="dialog" aria-label="选择知识范围">
+              <div class="scope-heading">知识范围<span>可搜索分类 · 自动包含子分类</span></div>
+              <el-input v-model="scopeQuery" class="scope-search" size="small" placeholder="搜索分类名称" clearable aria-label="搜索分类" />
+              <div class="scope-tree-wrap">
+                <el-tree
+                  ref="scopeTreeRef"
+                  :data="scopeTree"
+                  node-key="value"
+                  :props="{ label: 'label', children: 'children' }"
+                  :filter-node-method="filterScope"
+                  :expand-on-click-node="false"
+                  :default-expanded-keys="scopeExpanded"
+                  highlight-current
+                  :current-node-key="scopeValue"
+                  empty-text="没有匹配的分类"
+                  @node-click="pickScope"
+                >
+                  <template #default="{ data }">
+                    <span class="scope-node" :title="data.path">
+                      <AppIcon :name="data.value === '__all__' ? 'search' : 'folder'" :size="15" />
+                      <span class="scope-option-name">{{ data.label }}</span>
+                      <span v-if="data.children?.length" class="scope-node-count">{{ data.children.length }}</span>
+                      <AppIcon v-if="data.value === scopeValue" name="check" :size="13" class="scope-node-check" />
+                    </span>
+                  </template>
+                </el-tree>
+              </div>
+              <p v-if="!libraryStore.collections.length" class="scope-empty">还没有分类，当前会检索全部知识。</p>
+            </div>
+          </el-popover>
           <button
             class="icon-btn attach"
             :disabled="uploading || sending || store.streaming || switching"
@@ -665,6 +780,7 @@ function fmtTime(s: string) {
           <button v-else class="icon-btn send-btn" :disabled="sendDisabled" aria-label="发送问题" title="发送问题" @click="send"><AppIcon name="up" :size="22" /></button>
         </div>
         </div>
+        <p class="composer-hint">{{ mobile ? '回车换行 · 点击箭头发送' : 'Enter 发送 · Shift + Enter 换行' }}<span>回答可追溯来源</span></p>
       </div>
     </section>
 
@@ -700,7 +816,7 @@ function fmtTime(s: string) {
   margin: 0 auto 8px;
   padding: 8px 16px;
   border: 1px solid var(--line);
-  border-radius: 24px;
+  border-radius: var(--r-lg);
   background: var(--surface);
   color: var(--green);
   box-shadow: var(--shadow);
@@ -745,9 +861,9 @@ function fmtTime(s: string) {
   position: relative;
   padding: 10px 10px 8px;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--r);
   background: var(--surface);
-  box-shadow: 0 1px 2px rgba(20, 30, 24, 0.04);
+  box-shadow: var(--control-shadow);
   cursor: pointer;
   transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
 }
@@ -764,12 +880,12 @@ function fmtTime(s: string) {
 .session:hover {
   border-color: var(--line-2);
   background: var(--surface-2);
-  box-shadow: 0 3px 10px rgba(20, 30, 24, 0.06);
+  box-shadow: var(--control-shadow);
 }
 .session.on {
   border-color: color-mix(in srgb, var(--green) 42%, var(--line));
   background: var(--green-soft);
-  box-shadow: 0 3px 10px rgba(31, 74, 48, 0.08);
+  box-shadow: var(--control-shadow);
 }
 .session.on::before {
   background: var(--green);
@@ -842,7 +958,7 @@ function fmtTime(s: string) {
   cursor: pointer;
   font-size: 10.5px;
   padding: 2px 4px;
-  border-radius: 4px;
+  border-radius: var(--r-sm);
 }
 .mini:hover {
   background: var(--surface-2);
@@ -907,7 +1023,7 @@ function fmtTime(s: string) {
 .intro-ico {
   width: 44px;
   height: 44px;
-  border-radius: 13px;
+  border-radius: var(--r);
   background: var(--green-soft);
   color: var(--green);
   display: grid;
@@ -968,22 +1084,22 @@ function fmtTime(s: string) {
   gap: 6px;
 }
 .bubble {
-  border-radius: 14px;
+  border-radius: var(--r);
   padding: 9px 14px;
   font-size: 13.5px;
   line-height: 1.8;
 }
 .user-bubble {
   background: var(--green);
-  color: #fff;
-  border-radius: 14px 14px 4px 14px;
+  color: var(--on-primary);
+  border-radius: var(--r) var(--r) var(--r-sm) var(--r);
   white-space: pre-wrap;
 }
 .scope-tag {
   font-size: 10.5px;
   color: var(--muted);
   background: var(--surface-2);
-  border-radius: 12px;
+  border-radius: var(--r);
   padding: 1px 8px;
 }
 .assistant {
@@ -992,7 +1108,7 @@ function fmtTime(s: string) {
 .bot {
   background: var(--surface-2);
   border: 1px solid var(--line);
-  border-radius: 14px 14px 14px 4px;
+  border-radius: var(--r) var(--r) var(--r) var(--r-sm);
   padding: 11px 14px;
   width: 100%;
   font-size: 13.5px;
@@ -1051,7 +1167,7 @@ function fmtTime(s: string) {
   width: 100%;
   padding: 10px 12px;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--r);
   background: var(--surface);
   text-align: left;
   font-family: inherit;
@@ -1073,7 +1189,7 @@ function fmtTime(s: string) {
   justify-content: center;
   width: 34px;
   height: 34px;
-  border-radius: 9px;
+  border-radius: var(--r-sm);
   background: var(--green-soft);
   color: var(--green);
 }
@@ -1128,7 +1244,7 @@ function fmtTime(s: string) {
   gap: 5px;
   border: 1px solid var(--line);
   background: var(--surface);
-  border-radius: 8px;
+  border-radius: var(--r-sm);
   padding: 3px 7px;
   font-size: 11.5px;
   max-width: 240px;
@@ -1141,15 +1257,15 @@ function fmtTime(s: string) {
   width: 64px;
   height: 64px;
   object-fit: cover;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   cursor: zoom-in;
 }
 .att-badge {
   font-size: 9px;
   font-weight: 600;
-  color: #fff;
-  background: #5b6470;
-  border-radius: 4px;
+  color: var(--on-primary);
+  background: var(--green);
+  border-radius: var(--r-sm);
   padding: 2px 4px;
 }
 .att-name {
@@ -1169,7 +1285,7 @@ function fmtTime(s: string) {
   align-items: center;
   gap: 6px;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--r-sm);
   padding: 3px 6px;
   font-size: 11.5px;
   max-width: 240px;
@@ -1183,7 +1299,7 @@ function fmtTime(s: string) {
   width: 28px;
   height: 28px;
   object-fit: cover;
-  border-radius: 5px;
+  border-radius: var(--r-sm);
   cursor: zoom-in;
 }
 .chip-name {
@@ -1239,14 +1355,14 @@ function fmtTime(s: string) {
   padding: 10px 12px;
   border-left: 3px solid var(--gold);
   background: var(--gold-soft);
-  border-radius: 0 6px 6px 0;
+  border-radius: 0 var(--r-sm) var(--r-sm) 0;
   font-size: 13px;
   line-height: 1.8;
   color: var(--ink);
 }
 .preview-img {
   max-width: 100%;
-  border-radius: 8px;
+  border-radius: var(--r-sm);
   display: block;
   margin: 0 auto;
 }
@@ -1270,9 +1386,9 @@ function fmtTime(s: string) {
   padding: 10px;
   gap: 8px;
   border: 1px solid var(--line);
-  border-radius: 14px;
+  border-radius: var(--r);
   background: var(--surface);
-  box-shadow: 0 18px 44px -18px rgba(20, 40, 30, 0.32);
+  box-shadow: var(--control-shadow);
   opacity: 0;
   transform: translateY(-6px);
   pointer-events: none;
@@ -1281,10 +1397,10 @@ function fmtTime(s: string) {
 .rail.open { opacity: 1; transform: translateY(0); pointer-events: auto; }
 .rail-head { display: flex; align-items: center; justify-content: space-between; padding: 2px 6px 6px; font-size: 13px; font-weight: 600; }
 .rail-head > span { display: none; }
-.new-chat { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 38px; font-size: 13px; border-radius: 10px; background: var(--green-soft); color: var(--green); }
+.new-chat { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 38px; font-size: 13px; border-radius: var(--r); background: var(--green-soft); color: var(--green); }
 .session-list { min-height: 0; overscroll-behavior: contain; gap: 4px; }
-.session { padding: 6px 6px 4px; border-radius: 9px; margin-bottom: 0; }
-.s-body { display: block; border: 0; background: none; color: inherit; width: 100%; min-width: 0; text-align: left; padding: 6px 6px 2px; cursor: pointer; border-radius: 7px; }
+.session { padding: 6px 6px 4px; border-radius: var(--r-sm); margin-bottom: 0; }
+.s-body { display: block; border: 0; background: none; color: inherit; width: 100%; min-width: 0; text-align: left; padding: 6px 6px 2px; cursor: pointer; border-radius: var(--r-sm); }
 .s-title, .s-meta { display: block; }
 .s-title { font-size: 12.5px; }
 .s-meta { font-size: 11px; margin-top: 2px; }
@@ -1292,36 +1408,54 @@ function fmtTime(s: string) {
 .mini { min-height: 26px; font-size: 11px; padding: 3px 7px; }
 .rail-pager { flex-shrink: 0; border-top: 1px solid var(--line); margin-top: 2px; }
 
-.chat { min-height: 0; padding: 0 24px; }
-.chat-head { min-height: 64px; padding: 10px 0; box-sizing: border-box; }
+.chat { min-height: 0; padding: 0 20px; }
+.chat-head { min-height: 52px; padding: 4px 0; box-sizing: border-box; gap: 6px; }
+.chat-head .chat-navigation { display: none; }
+.chat-head .new-session-trigger { width: auto; height: 36px; gap: 6px; padding-inline: 10px; font-size: 12px; white-space: nowrap; border: 1px solid var(--line); }
+.rail-total { margin-left: 5px; font-size: 11px; font-weight: 400; color: var(--muted); }
+.chat-head .head-title { margin-inline: 8px; }
+.chat-head .chat-title { font-size: 12px; font-weight: 500; color: var(--muted); }
+.chat-head .head-hint { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--muted); }
+@media (max-width: 760px) { .chat-head .head-hint { display: none; } }
+.ask .rail-head > span { display: inline; }
+.ask .history-close { display: inline-flex; }
+.rail:not(.open) { visibility: hidden; }
+.session:focus-within .s-actions { opacity: 1; pointer-events: auto; }
 .head-title { flex: 1; min-width: 0; }
 .chat-title { display: block; font-size: 16px; font-weight: 600; }
 .head-subtitle { display: block; margin-top: 3px; color: var(--muted); font-size: 12px; }
-.icon-btn { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; padding: 0; flex-shrink: 0; border: 0; border-radius: 12px; color: var(--ink-2); background: transparent; cursor: pointer; }
+.icon-btn { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; padding: 0; flex-shrink: 0; border: 0; border-radius: var(--r); color: var(--ink-2); background: transparent; cursor: pointer; }
 .icon-btn:hover:not(:disabled) { background: var(--hover); }
 .history-trigger {
   display: inline-flex; align-items: center; gap: 6px;
   height: 36px; padding: 0 10px; flex-shrink: 0;
-  border: 1px solid var(--line); border-radius: 9px;
+  border: 1px solid var(--line); border-radius: var(--r-sm);
   background: var(--surface); color: var(--ink-2);
   font-size: 12.5px; cursor: pointer;
 }
 .history-trigger:hover, .history-trigger.on { border-color: var(--green); color: var(--green); background: var(--green-soft); }
-.history-count { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--green-soft); color: var(--green); font-size: 10px; line-height: 18px; text-align: center; }
+.history-count { min-width: 18px; height: 18px; padding: 0 5px; border-radius: var(--r-sm); background: var(--green-soft); color: var(--green); font-size: 10px; line-height: 18px; text-align: center; }
 .history-caret { opacity: 0.6; }
 .history-close { display: none; }
 .history-mask { display: none; }
 .thread { min-height: 0; padding: 0 12px; overscroll-behavior: contain; scroll-behavior: auto; overflow-anchor: none; }
 .thread-content { width: 100%; max-width: 780px; margin: 0 auto; padding: 32px 0 16px; box-sizing: border-box; overflow-wrap: anywhere; }
-.intro { padding: 56px 12px 32px; gap: 14px; }
-.intro-ico { width: 52px; height: 52px; border-radius: 18px; }
-.intro-title { font-size: 26px; line-height: 1.5; margin: 0; letter-spacing: 0.02em; }
-.lead { font-size: 14px; }
-.examples { grid-template-columns: 1fr; max-width: 360px; margin-top: 12px; }
-.example { font-size: 14px; min-height: 44px; border-radius: 14px; cursor: pointer; background: var(--surface-2); }
+.intro { align-items: flex-start; text-align: left; max-width: 540px; margin: 0 auto; padding: clamp(20px, 6vh, 64px) 12px 24px; gap: 16px; }
+.intro-eyebrow { display: flex; align-items: center; gap: 8px; color: var(--green); font-size: 12px; letter-spacing: .04em; }
+.intro-ico { width: 28px; height: 28px; margin: 0; border-radius: var(--r-sm); }
+.intro-title { font-family: var(--heading-font, inherit); font-size: clamp(24px, 3vw, 34px); line-height: 1.5; margin: 0; font-weight: 600; letter-spacing: -.02em; }
+.lead { font-size: 13px; line-height: 1.9; }
+.examples { display: grid; grid-template-columns: minmax(0, 1fr); max-width: 100%; margin-top: 10px; gap: 8px; }
+.examples-label { font-size: 11px; color: var(--muted); margin-bottom: 2px; letter-spacing: .06em; }
+.example { display: flex; align-items: center; gap: 12px; width: 100%; min-width: 0; font-size: 13px; min-height: 60px; padding: 11px 14px; border-radius: var(--r); cursor: pointer; background: color-mix(in srgb, var(--surface-2) 45%, var(--surface)); transition: background .15s ease, border-color .15s ease, color .15s ease; }
+.example > svg { flex-shrink: 0; color: var(--green); }
+.example-copy { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 2px; }
+.example-hint { color: var(--muted); font-size: 11px; font-weight: 400; }
+.example-arrow { transform: rotate(45deg); opacity: .6; }
+.example:active:not(:disabled) { transform: translateY(1px); }
 .msg { margin-bottom: 28px; }
 .bubble { font-size: 15px; padding: 11px 16px; }
-.user-bubble { background: var(--green-soft); color: var(--ink); border-radius: 18px 18px 5px 18px; }
+.user-bubble { background: var(--green-soft); color: var(--ink); border-radius: var(--r-lg) var(--r-lg) var(--r-sm) var(--r-lg); }
 .scope-tag { font-size: 12px; }
 .bot { min-width: 0; box-sizing: border-box; border: 0; background: none; padding: 0; font-size: 15px; line-height: 1.85; }
 .bot-head { margin-bottom: 8px; }
@@ -1329,47 +1463,74 @@ function fmtTime(s: string) {
 .bot :deep(pre) { max-width: 100%; overflow-x: auto; }
 .bot :deep(img) { max-width: 100%; }
 .composer { border: 0; width: 100%; max-width: 804px; align-self: center; padding: 12px 12px 10px; box-sizing: border-box; }
-.composer-box { padding: 12px 14px 10px; border: 1px solid var(--line); border-radius: 24px; background: var(--surface-2); box-shadow: 0 4px 18px rgb(24 45 40 / 3%); }
+.composer-box { padding: 12px 14px 8px; border: 1px solid var(--line-2); border-radius: var(--r-lg); background: var(--surface); box-shadow: var(--control-shadow); transition: border-color .15s ease; }
 .composer-box:focus-within { border-color: var(--green); }
+.composer-box textarea::placeholder { color: var(--muted); opacity: 1; }
+.composer-hint { display: flex; justify-content: space-between; gap: 8px; margin: 7px 4px 0; color: var(--muted); font-size: 10px; line-height: 1.6; }
 .composer-box textarea { display: block; width: 100%; box-sizing: border-box; border: 0; box-shadow: none; border-radius: 0; background: transparent; color: var(--ink); padding: 6px 2px 12px; resize: none; min-height: 44px; max-height: 160px; font-size: 16px; line-height: 1.6; }
 .composer-box textarea:focus-visible { outline-offset: 0; }
 .input-row { align-items: center; gap: 6px; }
-/* 知识范围：轻量文字按钮，靠图标和箭头表达可切换，不再用白色胶囊压在输入框里 */
+/* 知识范围：胶囊触发器 + 分类浮层，已选分类用主题色区分，不再依赖原生下拉外观 */
 .scope-field {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   min-width: 0;
   max-width: 60%;
-  height: 40px;
-  padding: 0 8px;
-  border-radius: 10px;
+  height: 32px;
+  padding: 0 9px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface) 70%, transparent);
   color: var(--ink-2);
-  transition: background 0.15s ease, color 0.15s ease;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
 }
-.scope-field:hover { background: var(--hover); }
-.scope-field:focus-within { background: var(--surface); color: var(--ink); }
-.scope-field.is-scoped { color: var(--green); }
-.scope-ico { flex-shrink: 0; opacity: 0.8; }
-.scope-caret { flex-shrink: 0; opacity: 0.55; pointer-events: none; }
-.scope-select {
-  appearance: none;
-  -webkit-appearance: none;
-  min-width: 0;
-  max-width: 100%;
-  border: 0;
-  padding: 0;
-  background: transparent;
-  color: inherit;
-  font-family: inherit;
-  font-size: 13px;
-  font-weight: 500;
-  line-height: 1;
-  text-overflow: ellipsis;
-}
-.scope-select:focus-visible { outline: none; }
+.scope-field:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
+.scope-field.on, .scope-field:focus-visible { border-color: var(--green); background: var(--surface); color: var(--ink); }
+.scope-field.is-scoped { border-color: color-mix(in srgb, var(--green) 55%, var(--line)); background: var(--green-soft); color: var(--green); font-weight: 600; }
+.scope-field:disabled { opacity: 0.55; cursor: not-allowed; }
+.scope-ico { flex-shrink: 0; opacity: 0.85; }
+.scope-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.scope-caret { flex-shrink: 0; opacity: 0.55; transition: transform 0.15s ease; }
+.scope-field.on .scope-caret { transform: rotate(180deg); }
+.scope-panel { display: grid; gap: 8px; min-width: 0; }
+.scope-panel:focus { outline: none; }
+.scope-search :deep(.el-input__wrapper) { min-height: 34px; border-radius: 8px; }
+.scope-search :deep(.el-input__inner) { font-size: 12px; }
+.scope-tree-wrap { max-height: min(268px, 42dvh); overflow: auto; overscroll-behavior: contain; padding-right: 2px; }
+.scope-empty { margin: 2px 0 0; font-size: 11px; line-height: 1.6; color: var(--muted); }
+.scope-field:focus-within { outline: 2px solid var(--green); outline-offset: 2px; }
 .composer-status { flex: 1; color: var(--muted); font-size: 12px; }
-.send-btn { color: var(--surface); background: var(--green); border-radius: 50%; }
+:global(.ask-scope-popper) {
+  width: min(360px, calc(100vw - 24px)); max-width: calc(100vw - 24px);
+  font-family: var(--sans, inherit); color: var(--ink);
+  background: var(--surface); border-color: var(--line); box-shadow: var(--control-shadow);
+  --el-bg-color-overlay: var(--surface);
+  --el-fill-color-blank: var(--surface);
+  --el-fill-color-light: var(--surface-2);
+  --el-text-color-regular: var(--ink-2);
+  --el-text-color-placeholder: var(--muted);
+  --el-border-color-light: var(--line);
+  --el-tree-node-hover-bg-color: var(--hover);
+}
+:global(.ask-scope-popper .el-select-dropdown__wrap) { max-height: min(300px, 40dvh); overflow-x: hidden; overscroll-behavior: contain; }
+:global(.ask-scope-popper .el-tree) { background: transparent; color: var(--ink-2); }
+:global(.ask-scope-popper .el-tree-node__content) { min-height: 44px; height: auto; padding-right: 12px; }
+:global(.ask-scope-popper .el-tree-node__label) { flex: 1; min-width: 0; overflow: hidden; }
+:global(.ask-scope-popper .el-select-dropdown__item) { min-width: 0; height: auto; padding: 0; line-height: 24px; background: transparent; }
+:global(.ask-scope-popper .el-tree-node.is-current > .el-tree-node__content) { background: var(--green-soft); color: var(--green); }
+:global(.ask-scope-popper .el-tree-node:focus-visible > .el-tree-node__content) { outline: 2px solid var(--green); outline-offset: -2px; }
+.scope-heading { display: flex; flex-direction: column; gap: 4px; padding: 3px 0; font-size: 12px; font-weight: 600; color: var(--ink); }
+.scope-heading span { font-size: 11px; font-weight: 400; color: var(--muted); }
+.scope-node { display: flex; align-items: center; gap: 8px; min-width: 0; width: 100%; }
+.scope-node > svg { flex-shrink: 0; color: var(--muted); }
+.scope-option-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; line-height: 24px; }
+.scope-node-count { flex-shrink: 0; color: var(--muted); font-size: 11px; font-weight: 400; }
+.composer-status { flex: 1; color: var(--muted); font-size: 12px; }
+.send-btn { color: var(--on-primary); background: var(--green); border-radius: 50%; }
 .send-btn:hover:not(:disabled) { background: var(--accent); }
 .stop-btn { background: var(--ink-2); }
 .pending { flex-wrap: nowrap; max-height: 94px; overflow: auto; padding-bottom: 4px; }
@@ -1385,6 +1546,7 @@ function fmtTime(s: string) {
   .ask { display: flex; gap: 0; position: relative; z-index: 1000; }
   .rail {
     position: fixed;
+    box-sizing: border-box;
     inset: 0 auto 0 0;
     width: min(360px, 92%);
     max-height: none;
@@ -1392,7 +1554,7 @@ function fmtTime(s: string) {
     padding-top: calc(16px + env(safe-area-inset-top, 0px));
     padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px));
     z-index: 1101;
-    box-shadow: 12px 0 40px rgb(24 45 40 / 12%);
+    box-shadow: var(--control-shadow);
     transform: translateX(-105%);
     visibility: hidden;
     transition: transform 0.22s ease, visibility 0.22s;
@@ -1404,13 +1566,15 @@ function fmtTime(s: string) {
     inset: 0;
     z-index: 1100;
     border: 0;
-    background: rgb(24 37 33 / 28%);
+    background: var(--overlay);
   }
   .history-trigger, .history-close { display: inline-flex; }
   .history-trigger { height: 44px; padding: 0 12px; }
   .scope-field { height: 44px; }
   .chat { flex: 1; padding: 0; }
-  .chat-navigation { display: inline-flex; flex-shrink: 0; }
+  .chat-head .chat-navigation { display: inline-flex; flex-shrink: 0; }
+  .chat-head .new-session-trigger { width: 44px; height: 44px; padding: 0; border: 0; }
+  .new-session-trigger > span { display: none; }
   .chat-head { padding: calc(6px + env(safe-area-inset-top, 0px)) max(8px, env(safe-area-inset-right, 0px)) 6px max(8px, env(safe-area-inset-left, 0px)); gap: 4px; }
   .history-trigger { width: 44px; padding: 0; justify-content: center; flex-shrink: 0; }
   .history-trigger > span, .history-caret { display: none; }
@@ -1428,15 +1592,16 @@ function fmtTime(s: string) {
   .thread-content { padding-top: 24px; }
   .intro { padding: 28px 0 20px; }
   .intro-title { font-size: clamp(20px, 5.5vw, 25px); }
-  .examples { grid-template-columns: 1fr; max-width: 320px; gap: 8px; }
-  .example { padding: 12px 16px; }
+  .examples { max-width: 100%; gap: 6px; }
+  .example { min-height: 44px; padding: 8px 10px; }
+  .intro-eyebrow { font-size: 11px; }
+  .chat .head-title { text-align: left; margin-inline: 4px; }
   .user-wrap { max-width: 92%; }
   .bot { padding: 0; }
   .composer { padding: 8px 12px max(6px, env(safe-area-inset-bottom)); }
-  .composer-box { padding: 10px 12px 8px; border-radius: 22px; }
-  .scope-field { max-width: 58%; height: 38px; padding: 0 6px; }
+  .composer-box { padding: 10px 12px 8px; border-radius: var(--r-lg); }
+  .scope-field { max-width: 58%; height: 44px; padding: 0 10px; font-size: 12px; }
   /* 次要控件保持紧凑；iOS 对 select 不触发输入框式缩放 */
-  .scope-select { font-size: 13px; }
   .s-actions .mini { min-height: 44px; padding: 8px 12px; }
 }
 

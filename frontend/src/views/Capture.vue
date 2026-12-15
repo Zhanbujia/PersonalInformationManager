@@ -32,7 +32,6 @@ let persistedRaw: string | null = null
 let legacyKey = LEGACY_DRAFT_KEY
 const tabId = crypto.randomUUID()
 let draftSequence = 0
-const titleExpanded = ref(false)
 const hasContent = computed(() => title.value.length > 0 || text.value.length > 0)
 const hasDraft = ref(false)
 const draftTime = ref('')
@@ -149,7 +148,6 @@ function applyDraft(draft: Draft) {
   title.value = draft.title
   text.value = draft.text
   kind.value = draft.kind
-  titleExpanded.value = !!draft.title
   hasDraft.value = hasContent.value
   draftTime.value = draftLabel(draft.savedAt)
   restoring = wasRestoring
@@ -256,7 +254,6 @@ function clearDraft(ask = true): boolean {
   title.value = ''
   text.value = ''
   kind.value = 'note'
-  titleExpanded.value = false
   hasDraft.value = false
   draftTime.value = ''
   draftError.value = ''
@@ -285,7 +282,6 @@ watch(() => [auth.user?.id ?? null, getApiBase()] as const, ([id, server]) => {
   title.value = ''
   text.value = ''
   kind.value = 'note'
-  titleExpanded.value = false
   hasDraft.value = false
   draftTime.value = ''
   draftError.value = ''
@@ -481,11 +477,7 @@ function relTime(iso: string): string {
           </div>
         </div>
 
-        <button class="title-toggle" type="button" :aria-expanded="titleExpanded" aria-controls="capture-title" :disabled="submitting" @click="titleExpanded = !titleExpanded">
-          {{ titleExpanded ? '收起标题' : title ? `标题：${title}` : '添加标题（可选）' }}
-          <span aria-hidden="true">{{ titleExpanded ? '−' : '+' }}</span>
-        </button>
-        <label v-show="titleExpanded" id="capture-title" class="title-field">
+        <label id="capture-title" class="title-field">
           <span class="title-label">标题</span>
           <input
             v-model="title"
@@ -660,7 +652,7 @@ function relTime(iso: string): string {
   flex-shrink: 0;
   display: grid;
   place-items: center;
-  border-radius: 10px;
+  border-radius: var(--r);
   background: var(--green-soft);
   color: var(--green);
 }
@@ -670,21 +662,6 @@ function relTime(iso: string): string {
 }
 .prompt-sub {
   margin-top: 1px;
-}
-.title-toggle {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  max-width: 100%;
-  min-height: 44px;
-  padding: 6px 0;
-  border: 0;
-  background: transparent;
-  color: var(--ink-2);
-  font-size: 13px;
-  overflow-wrap: anywhere;
-  text-align: left;
 }
 .draft-status {
   display: flex;
@@ -783,7 +760,7 @@ function relTime(iso: string): string {
   min-height: 36px;
   padding: 6px 13px;
   border: 1px solid var(--line);
-  border-radius: 20px;
+  border-radius: var(--r-lg);
   background: var(--surface);
   color: var(--muted);
   font-size: 12.5px;
@@ -915,7 +892,7 @@ function relTime(iso: string): string {
   flex-shrink: 0;
   display: grid;
   place-items: center;
-  border-radius: 8px;
+  border-radius: var(--r-sm);
   background: var(--surface-2);
   color: var(--muted);
 }
@@ -970,13 +947,13 @@ function relTime(iso: string): string {
   }
   .composer-head { order: 0; margin-bottom: 4px; }
   .prompt-sub { display: none; }
-  .title-toggle { order: 1; width: 100%; }
+  /* 标题常显：放在正文上方，标题 → 正文 → 类型 → 状态 → 按钮 */
+  .title-field { order: 1; margin: 6px 0 10px; }
   .composer textarea { order: 2; }
-  .title-field { order: 3; margin: 12px 0 0; }
-  .type-row { order: 4; }
-  .draft-status { order: 5; }
-  .legacy-draft { order: 6; }
-  .editor-foot { order: 7; }
+  .type-row { order: 3; }
+  .draft-status { order: 4; }
+  .legacy-draft { order: 5; }
+  .editor-foot { order: 6; }
   .title-field {
     gap: 8px;
   }
@@ -1002,7 +979,7 @@ function relTime(iso: string): string {
     gap: 2px;
     margin-top: 10px;
     padding: 3px;
-    border-radius: 12px;
+    border-radius: var(--r);
     background: var(--surface-2);
   }
   .type-chip {
@@ -1012,7 +989,7 @@ function relTime(iso: string): string {
     min-height: 44px;
     padding: 4px 2px;
     border-color: transparent;
-    border-radius: 9px;
+    border-radius: var(--r-sm);
     background: transparent;
     font-size: 12px;
   }
@@ -1045,7 +1022,7 @@ function relTime(iso: string): string {
     z-index: 2;
     padding-bottom: 6px;
     background: var(--surface);
-    border-radius: 0 0 10px 10px;
+    border-radius: 0 0 var(--r) var(--r);
   }
   .file-note {
     font-size: 11px;

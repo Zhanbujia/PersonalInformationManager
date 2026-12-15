@@ -19,10 +19,11 @@ from contextlib import asynccontextmanager
 
 import structlog
 from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from app.api import ask, auth, digests, items, library, search, stats, todos
+from app.api import ask, auth, digests, items, library, notes, search, stats, todos
 from app.config import settings
 from app.errors import AppError
 from app.infra.db import Database, fetch_one
@@ -135,12 +136,18 @@ def create_app() -> FastAPI:
 
     @app.exception_handler(AppError)
     async def app_error_handler(request: Request, exc: AppError) -> JSONResponse:
-        return JSONResponse(status_code=exc.status_code, content=exc.to_payload())
+        # 必须过一遍 jsonable_encoder：detail 里可能带 datetime/UUID（例如版本冲突
+        # 回传的 updatedAt），而 JSONResponse 走的是裸 json.dumps，遇到 datetime
+        # 会抛 TypeError，把本该是 409 的业务错误变成 500。
+        return JSONResponse(
+            status_code=exc.status_code, content=jsonable_encoder(exc.to_payload())
+        )
 
     prefix = settings.api_prefix
     app.include_router(auth.router, prefix=prefix)
     app.include_router(items.router, prefix=prefix)
     app.include_router(library.router, prefix=prefix)
+    app.include_router(notes.router, prefix=prefix)
     app.include_router(search.router, prefix=prefix)
     app.include_router(ask.router, prefix=prefix)
     app.include_router(todos.router, prefix=prefix)

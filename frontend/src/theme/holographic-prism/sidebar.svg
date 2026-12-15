@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 140">
+<defs>
+<linearGradient id="prism-a" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#a4d6e5"/><stop offset=".45" stop-color="#ddd6f7"/><stop offset="1" stop-color="#edbfcf"/></linearGradient>
+<linearGradient id="prism-b" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#eafdf1"/><stop offset=".45" stop-color="#b8c1eb"/><stop offset="1" stop-color="#f6dcbd"/></linearGradient>
+</defs>
+<g stroke="#fff" stroke-width="1.2"><path fill="url(#prism-a)" d="m84 18 47 56-46 49-45-50z"/><path fill="#eef9fc99" d="m84 18 1 105-45-50z"/><path fill="url(#prism-b)" d="m84 18 47 56-46 49 14-52z"/><path fill="none" stroke="#aab6cd" d="m16 97 67-27 73 25"/></g>
+</svg>

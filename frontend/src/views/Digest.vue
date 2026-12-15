@@ -276,7 +276,7 @@ function openEvidence(e: { itemId: string; kind?: string | null; missing?: boole
   border: none;
   background: none;
   padding: 5px 14px;
-  border-radius: 8px;
+  border-radius: var(--r-sm);
   font-size: 12.5px;
   color: var(--muted);
   transition: all 0.12s;
@@ -284,7 +284,7 @@ function openEvidence(e: { itemId: string; kind?: string | null; missing?: boole
 .seg button.on {
   background: var(--surface);
   color: var(--ink);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+  box-shadow: var(--control-shadow);
 }
 .range {
   flex: 1;
@@ -319,7 +319,7 @@ function openEvidence(e: { itemId: string; kind?: string | null; missing?: boole
   border: none;
   background: none;
   padding: 6px 8px;
-  border-radius: 8px;
+  border-radius: var(--r-sm);
   font-size: 12px;
   color: var(--ink-2);
   text-align: left;
@@ -367,7 +367,7 @@ function openEvidence(e: { itemId: string; kind?: string | null; missing?: boole
   background: var(--warn-soft);
   border: 1px solid var(--warn);
   color: var(--warn);
-  border-radius: 8px;
+  border-radius: var(--r-sm);
   padding: 7px 10px;
   margin-bottom: 14px;
 }
@@ -409,14 +409,14 @@ function openEvidence(e: { itemId: string; kind?: string | null; missing?: boole
   gap: 10px;
   padding: 12px;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--r);
   margin-top: 8px;
   background: var(--surface-2);
 }
 .action .idx {
   width: 20px;
   height: 20px;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   background: var(--gold-soft);
   color: var(--gold-ink);
   font-size: 11px;
@@ -502,7 +502,7 @@ function openEvidence(e: { itemId: string; kind?: string | null; missing?: boole
 .stats pre {
   background: var(--surface-2);
   padding: 10px;
-  border-radius: 8px;
+  border-radius: var(--r-sm);
   overflow-x: auto;
   max-height: 260px;
 }

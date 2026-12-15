@@ -52,6 +52,17 @@ class DuplicateContent(AppError):
     code = "duplicate_content"
 
 
+class VersionConflict(AppError):
+    """乐观锁版本不一致：内容已被另一处修改，本次保存没有生效。
+
+    与 `DuplicateContent` 分开是因为前端要区分处理：去重是"这篇存过了"，
+    版本冲突是"你正在改的这篇已经变了"，需要保留本地内容并提示刷新。
+    """
+
+    status_code = 409
+    code = "version_conflict"
+
+
 class QuotaExceeded(AppError):
     status_code = 429
     code = "quota_exceeded"

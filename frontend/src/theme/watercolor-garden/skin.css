@@ -1,0 +1,73 @@
+html[data-style='watercolor-garden'] {
+  --skin-workspace-sidebar: 220px;
+  --skin-workspace-gap: 24px;
+  --skin-workspace-radius: 80px 9px 55px 6px;
+  --skin-workspace-shadow: 0 12px 44px #61764c14;
+  --skin-workspace-heading-weight: 500;
+  --skin-workspace-nav-radius: 50% 25% 45% 12%;
+  --skin-workspace-button-radius: 20px 7px 20px 8px;
+  --skin-workspace-journal: radial-gradient(ellipse at 95% 2%, #dfc0c033, transparent 60%);
+  --skin-workspace-journal-size: 100% 100%;
+  --skin-panel-edge: inset 0 0 0 1px color-mix(in srgb, var(--theme-text) 12%, transparent);
+  --skin-panel-decoration: radial-gradient(ellipse at 10% 80%, #93ac7f35, transparent 62%), radial-gradient(ellipse at 85% 10%, #d3a4af28, transparent 58%);
+  --skin-panel-decoration-size: 180px 120px;
+}
+
+/* 植物晕染与叶片轮廓留在内部材料层。 */
+html[data-style='watercolor-garden']:root {
+  --skin-workspace-sidebar: 176px;
+  --skin-workspace-gap: 14px;
+  --skin-workspace-leaf: color-mix(in srgb, #93ac7f 24%, var(--surface));
+  --skin-workspace-petal: color-mix(in srgb, #d3a4af 18%, var(--surface));
+  --skin-workspace-wash: radial-gradient(ellipse at 2% 90%, color-mix(in srgb, #93ac7f 17%, transparent), transparent 55%), radial-gradient(ellipse at 100% 0, color-mix(in srgb, #d3a4af 14%, transparent), transparent 50%);
+  --skin-workspace-journal: var(--skin-workspace-wash);
+}
+html[data-style='watercolor-garden']:root .app .workspace-paper {
+  margin: 0; border-block: 0; border-right: 0; border-radius: 0; box-shadow: none;
+  background-image: var(--skin-workspace-wash);
+}
+html[data-style='watercolor-garden']:root .sidebar .nav-item.active {
+  background: var(--skin-workspace-leaf); color: var(--ink); border-radius: 22px 9px 24px 8px;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--green) 30%, var(--line));
+}
+html[data-style='watercolor-garden']:root .sidebar .nav-item.active::after { border-color: var(--green); border-radius: 19px 7px 22px 9px; opacity: .35; }
+html[data-style='watercolor-garden']:root :is(.btn,.icon-btn,.el-button) { border-radius: 20px 8px 20px 9px; }
+html[data-style='watercolor-garden']:root .btn.primary { border-color: var(--green); box-shadow: 2px 3px 0 color-mix(in srgb, var(--green) 18%, transparent); }
+html[data-style='watercolor-garden']:root :is(.card,.panel,.todos .group,.todos .add) {
+  background-color: var(--surface); background-image: var(--skin-workspace-wash);
+  border: 1px solid color-mix(in srgb, var(--green) 18%, var(--line)); border-radius: 12px 28px 10px 21px;
+  box-shadow: 0 5px 18px color-mix(in srgb, var(--ink) 4%, transparent);
+}
+html[data-style='watercolor-garden']:root .today .dash-grid > .card { padding: 16px; }
+html[data-style='watercolor-garden']:root :is(.el-dialog,.el-popover,.el-dropdown__popper,.note-menu,.move-menu,.more-menu,.nb-aside .row-menu) {
+  color: var(--ink); background-color: var(--surface); background-image: var(--skin-workspace-wash);
+  border: 1px solid var(--line); border-radius: 14px 25px 12px 20px;
+  box-shadow: 0 12px 28px color-mix(in srgb, var(--ink) 12%, transparent);
+}
+html[data-style='watercolor-garden']:root :is(.nb-aside,.library .rail) { background: linear-gradient(90deg, var(--skin-workspace-leaf), transparent); border-right: 1px dashed var(--line); }
+html[data-style='watercolor-garden']:root :is(.nb .leaf.on,.nb .nav-row.on,.library .rail-item.on) {
+  background: var(--skin-workspace-leaf); color: var(--ink); border-radius: 18px 7px 22px 8px;
+}
+html[data-style='watercolor-garden']:root :is(.doc-head,.todos .group-head) { background: var(--skin-workspace-wash); border-bottom: 1px dashed var(--line); }
+html[data-style='watercolor-garden']:root .journal-slot { color: var(--ink); background-color: color-mix(in srgb, var(--green) 5%, var(--surface)); border-color: var(--line); border-radius: 12px 35px 8px 20px; }
+html[data-style='watercolor-garden']:root .journal-tape { background: color-mix(in srgb, var(--green) 23%, transparent); transform: rotate(-3deg); }
+html[data-style='watercolor-garden']:root .hero-title span {
+  background: radial-gradient(ellipse at 50% 88%, color-mix(in srgb, #a9bf76 40%, transparent), transparent 72%);
+  box-decoration-break: clone; -webkit-box-decoration-break: clone;
+}
+html[data-style='watercolor-garden']:root .hero-stamp {
+  display: inline-block; max-width: 100%; padding: 7px 15px; border: 1px solid color-mix(in srgb, var(--green) 55%, var(--line));
+  border-radius: 50%; color: var(--green); background: var(--skin-workspace-leaf);
+  font-size: 12px; line-height: 1.7; transform: rotate(-7deg); overflow-wrap: anywhere;
+}
+html[data-style='watercolor-garden']:root .theme-artwork img { width: 100%; height: 100%; object-fit: contain; }
+html[data-style='watercolor-garden']:root :is(.sidebar .nav-item,.sidebar .appearance-entry,.btn,.icon-btn,.drawer-item,.nb .leaf,.nb .nav-row,.library .rail-item) { min-height: 44px; }
+html[data-style='watercolor-garden']:root :is(.icon-btn,.doc-actions > button) { min-width: 44px; min-height: 44px; }
+@media (max-width: 1200px) and (min-width: 861px) {
+  html[data-style='watercolor-garden']:root { --skin-workspace-sidebar: 160px; }
+}
+@media (max-width: 860px) {
+  html[data-style='watercolor-garden']:root .hero-stamp { transform: none; }
+  html[data-style='watercolor-garden']:root .journal-slot { padding: 18px 12px; margin-right: 0; }
+  html[data-style='watercolor-garden']:root :is(.nb-aside.open,.library .rail.open) { background-color: var(--surface); }
+}

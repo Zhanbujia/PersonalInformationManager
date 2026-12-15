@@ -15,11 +15,14 @@ import { useLibraryStore } from './stores/library'
 import { useOverviewStore } from './stores/overview'
 import { useTodosStore } from './stores/todos'
 import './styles.css'
+import './theme/bridge.css'
+import { useThemeStore } from './stores/theme'
 
 const app = createApp(App)
 const pinia = createPinia()
 
 app.use(pinia)
+useThemeStore(pinia).init()
 app.use(router)
 app.use(ElementPlus, { locale: zhCn })
 

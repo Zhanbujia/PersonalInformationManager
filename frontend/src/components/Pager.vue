@@ -131,7 +131,7 @@ function onSize(event: Event): void {
   height: 27px;
   padding: 0 6px;
   border: 1px solid var(--line);
-  border-radius: 7px;
+  border-radius: var(--r-sm);
   background: var(--surface);
   color: var(--muted);
   font: inherit;
@@ -176,7 +176,7 @@ function onSize(event: Event): void {
 .pager-size select {
   height: 27px;
   border: 1px solid var(--line);
-  border-radius: 7px;
+  border-radius: var(--r-sm);
   background: var(--surface);
   color: var(--ink);
   font: inherit;

@@ -1,0 +1,76 @@
+html[data-style='holographic-prism'] {
+  --skin-workspace-sidebar: 190px;
+  --skin-workspace-gap: 24px;
+  --skin-workspace-radius: 20px;
+  --skin-workspace-shadow: inset 0 0 0 1px #cdd6e888, 0 24px 50px #64709222;
+  --skin-workspace-heading-weight: 400;
+  --skin-workspace-nav-radius: 10px;
+  --skin-workspace-button-radius: 8px;
+  --skin-workspace-journal: linear-gradient(140deg, #ffffff55, #b8c1eb33, #edbfcf22);
+  --skin-workspace-journal-size: 100% 100%;
+  --skin-panel-edge: inset 0 1px 0 #ffffff90, inset 0 0 0 1px #b8c1eb60;
+  --skin-panel-decoration: conic-gradient(from 130deg at 70% 30%, #a4d6e530, #b8c1eb30, #edbfcf30, #f6dcbd30, #a4d6e530);
+  --skin-panel-decoration-size: 100% 100%;
+}
+
+/* 虹彩提供折射层次，实色基底保证无模糊支持时仍可阅读。 */
+html[data-style='holographic-prism']:root {
+  --skin-workspace-sidebar: 176px;
+  --skin-workspace-gap: 14px;
+  --skin-workspace-glass: color-mix(in srgb, var(--surface) 92%, transparent);
+  --skin-workspace-rim: color-mix(in srgb, var(--surface) 65%, var(--line));
+  --skin-workspace-refraction: linear-gradient(120deg, color-mix(in srgb, #a4d6e5 19%, transparent), color-mix(in srgb, #b8c1eb 22%, transparent) 48%, color-mix(in srgb, #edbfcf 19%, transparent));
+  --skin-workspace-glass-shadow: inset 0 1px 0 var(--skin-workspace-rim), 0 8px 24px color-mix(in srgb, var(--ink) 8%, transparent);
+  --skin-workspace-journal: var(--skin-workspace-refraction);
+}
+html[data-style='holographic-prism']:root .app .workspace-paper {
+  margin: 0; border-block: 0; border-right: 0; border-radius: 0; box-shadow: none;
+  background-color: var(--surface); background-image: var(--skin-workspace-refraction);
+}
+html[data-style='holographic-prism']:root .app > .sidebar { padding: 12px 4px 16px; background: var(--skin-workspace-refraction); border: 0; border-radius: 12px 0 0 12px; }
+html[data-style='holographic-prism']:root .sidebar .nav-item.active {
+  color: var(--ink); background: var(--skin-workspace-refraction), var(--skin-workspace-glass);
+  border-radius: 10px; box-shadow: var(--skin-workspace-glass-shadow);
+}
+html[data-style='holographic-prism']:root .sidebar .nav-item.active::after { inset: 0; border-color: var(--skin-workspace-rim); opacity: 1; }
+html[data-style='holographic-prism']:root :is(.btn,.icon-btn,.el-button) { border-radius: 8px; }
+html[data-style='holographic-prism']:root .btn.primary { border-color: color-mix(in srgb, var(--green) 65%, var(--line)); box-shadow: inset 0 1px 0 color-mix(in srgb, var(--surface) 25%, transparent), 0 4px 12px color-mix(in srgb, var(--green) 16%, transparent); }
+html[data-style='holographic-prism']:root :is(.card,.panel,.todos .group,.todos .add,.journal-slot) {
+  color: var(--ink); background-color: var(--skin-workspace-glass); background-image: var(--skin-workspace-refraction);
+  border: 1px solid var(--skin-workspace-rim); border-radius: 12px; box-shadow: var(--skin-workspace-glass-shadow);
+  backdrop-filter: blur(12px);
+}
+html[data-style='holographic-prism']:root .today .dash-grid > .card { padding: 16px; }
+html[data-style='holographic-prism']:root :is(.el-dialog,.el-popover,.el-dropdown__popper,.note-menu,.move-menu,.more-menu,.nb-aside .row-menu) {
+  color: var(--ink); background-color: var(--skin-workspace-glass); background-image: var(--skin-workspace-refraction);
+  border: 1px solid var(--skin-workspace-rim); border-radius: 12px; backdrop-filter: blur(20px);
+  box-shadow: inset 0 1px 0 var(--skin-workspace-rim), 0 14px 36px color-mix(in srgb, var(--ink) 15%, transparent);
+}
+html[data-style='holographic-prism']:root :is(.nb-aside,.library .rail) { background: var(--skin-workspace-refraction), var(--skin-workspace-glass); border-right: 1px solid var(--skin-workspace-rim); }
+html[data-style='holographic-prism']:root :is(.nb .leaf.on,.nb .nav-row.on,.library .rail-item.on) {
+  color: var(--ink); background: var(--skin-workspace-refraction), var(--surface);
+  border-radius: 8px; box-shadow: inset 0 0 0 1px var(--skin-workspace-rim), 0 3px 8px color-mix(in srgb, var(--ink) 6%, transparent);
+}
+html[data-style='holographic-prism']:root :is(.doc-head,.todos .group-head) { background: var(--skin-workspace-refraction); border-bottom: 1px solid var(--skin-workspace-rim); }
+html[data-style='holographic-prism']:root .journal-tape { display: none; }
+html[data-style='holographic-prism']:root .hero-title { letter-spacing: 2px; font-weight: 400; }
+html[data-style='holographic-prism']:root .hero-title span {
+  background: linear-gradient(transparent 68%, color-mix(in srgb, #a4d6e5 40%, transparent) 69%, color-mix(in srgb, #edbfcf 45%, transparent) 92%, transparent 93%);
+  box-decoration-break: clone; -webkit-box-decoration-break: clone;
+}
+html[data-style='holographic-prism']:root .hero-stamp {
+  display: inline-block; max-width: 100%; padding: 5px 12px; border: 1px solid var(--skin-workspace-rim); border-radius: 30px;
+  color: var(--ink); background: var(--skin-workspace-refraction), var(--skin-workspace-glass);
+  font-size: 12px; line-height: 1.7; overflow-wrap: anywhere;
+}
+html[data-style='holographic-prism']:root .theme-artwork img { width: 100%; height: 100%; object-fit: contain; }
+html[data-style='holographic-prism']:root :is(.sidebar .nav-item,.sidebar .appearance-entry,.btn,.icon-btn,.drawer-item,.nb .leaf,.nb .nav-row,.library .rail-item) { min-height: 44px; }
+html[data-style='holographic-prism']:root :is(.icon-btn,.doc-actions > button) { min-width: 44px; min-height: 44px; }
+@media (max-width: 1200px) and (min-width: 861px) {
+  html[data-style='holographic-prism']:root { --skin-workspace-sidebar: 160px; }
+}
+@media (max-width: 860px) {
+  html[data-style='holographic-prism']:root .hero-title { letter-spacing: 0; }
+  html[data-style='holographic-prism']:root .journal-slot { padding: 18px 12px; margin-right: 0; }
+  html[data-style='holographic-prism']:root :is(.nb-aside.open,.library .rail.open) { background-color: var(--surface); }
+}

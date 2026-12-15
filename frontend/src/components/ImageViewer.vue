@@ -185,11 +185,11 @@ defineExpose({ toggleFullscreen: toggle })
   overflow: auto;
   -webkit-overflow-scrolling: touch;
   display: block;
-  background: rgba(0, 0, 0, 0.04);
+  background: var(--surface-2);
   text-align: center;
 }
 .img-stage.dark {
-  background: #10160f;
+  background: var(--bg);
 }
 .img-el {
   display: block;

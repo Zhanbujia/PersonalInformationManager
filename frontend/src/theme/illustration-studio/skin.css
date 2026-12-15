@@ -1,0 +1,91 @@
+html[data-style='illustration-studio'] {
+  --skin-workspace-sidebar: 185px;
+  --skin-workspace-gap: 22px;
+  --skin-workspace-radius: 0px;
+  --skin-workspace-shadow: 10px 10px 0 #d0bfa4;
+  --skin-workspace-heading-weight: 900;
+  --skin-workspace-button-radius: 0px;
+  --skin-workspace-rule: 3px;
+  --skin-workspace-rule-style: solid;
+  --skin-workspace-journal: linear-gradient(#f5d661, #f5d661);
+  --skin-panel-edge: inset 0 0 0 2px color-mix(in srgb, var(--theme-text) 35%, transparent);
+  --skin-panel-decoration: linear-gradient(90deg, #46649e 0 32%, #f5d767 32% 66%, #ed704d 66%);
+  --skin-panel-decoration-size: 96px 5px;
+}
+
+/* 拼贴材料只落在内容层，不恢复原型外框。 */
+html[data-style='illustration-studio']:root {
+  --skin-workspace-sidebar: 176px;
+  --skin-workspace-gap: 14px;
+  --skin-workspace-blue: color-mix(in srgb, #46649e 78%, var(--ink));
+  --skin-workspace-red: color-mix(in srgb, #c64027 78%, var(--ink));
+  --skin-workspace-yellow: color-mix(in srgb, #f5d661 65%, var(--surface));
+  --skin-workspace-journal: linear-gradient(var(--skin-workspace-yellow), var(--skin-workspace-yellow));
+  --skin-workspace-journal-size: 100% 100%;
+}
+html[data-style='illustration-studio']:root .app .workspace-paper {
+  margin: 0; border-block: 0; border-right: 0; border-radius: 0; box-shadow: none;
+  /* 去掉原来的斜线排线：整片细斜纹会让人以为屏幕有摩尔纹，正文也显脏。 */
+  background-image: none;
+}
+/*
+ * 空态插画：只在真正空白的地方画，且由组件提供图片。
+ * 纸面层不能用：首页统计卡、最近记录卡都是透明底，插画会从卡片后面透出来，像脏污。
+ * 主题样式表里也不写资源引用：静态契约禁止在皮肤里引外部资源。
+ */
+html[data-style='illustration-studio']:root .nb-placeholder { position: relative; isolation: isolate; overflow: hidden; }
+html[data-style='illustration-studio']:root .nb-placeholder .empty-art {
+  display: block; position: absolute; right: -8px; bottom: -14px; z-index: -1;
+  width: min(300px, 46vw); opacity: .16; pointer-events: none;
+}
+html[data-style='illustration-studio']:root .nb-placeholder .empty-art img,
+html[data-style='illustration-studio']:root .nb-placeholder .empty-art svg { width: 100%; height: auto; }
+html[data-style='illustration-studio']:root .sidebar .nav-item.active {
+  background: var(--skin-workspace-yellow); border: 1px solid var(--ink);
+  border-radius: 0; box-shadow: 3px 3px 0 var(--skin-workspace-blue);
+}
+html[data-style='illustration-studio']:root .sidebar .nav-item.active::after { border: 0; }
+html[data-style='illustration-studio']:root :is(.btn,.icon-btn,.el-button) { border-radius: 0; }
+html[data-style='illustration-studio']:root .btn.primary {
+  background: var(--skin-workspace-red); color: #fff7e4; border: 1px solid var(--ink);
+  box-shadow: 3px 3px 0 var(--ink);
+}
+html[data-style='illustration-studio']:root .btn.primary:hover:not(:disabled) { background: var(--skin-workspace-blue); color: #fff7e4; }
+html[data-style='illustration-studio']:root :is(.card,.panel,.todos .group,.todos .add) {
+  border: 1px solid var(--line); border-radius: 0;
+  background: color-mix(in srgb, var(--gold) 7%, var(--surface));
+  box-shadow: 3px 3px 0 color-mix(in srgb, var(--ink) 18%, transparent);
+}
+html[data-style='illustration-studio']:root .today .dash-grid > .card { border-top: 3px solid var(--skin-workspace-blue); padding-top: 14px; box-shadow: none; }
+html[data-style='illustration-studio']:root :is(.el-dialog,.el-popover,.el-dropdown__popper,.note-menu,.move-menu,.more-menu,.nb-aside .row-menu) {
+  color: var(--ink); background: var(--surface); border: 2px solid var(--ink); border-radius: 0;
+  box-shadow: 5px 5px 0 var(--skin-workspace-blue);
+}
+html[data-style='illustration-studio']:root :is(.nb-aside,.library .rail) { background: color-mix(in srgb, var(--gold) 9%, var(--surface)); border-right: 2px solid var(--ink); }
+html[data-style='illustration-studio']:root :is(.nb .leaf.on,.nb .nav-row.on,.library .rail-item.on) {
+  background: var(--skin-workspace-yellow); color: var(--ink); border-radius: 0;
+  box-shadow: inset 4px 0 var(--skin-workspace-red);
+}
+html[data-style='illustration-studio']:root :is(.doc-head,.todos .group-head,.section-head) { border-bottom: 2px solid var(--ink); }
+html[data-style='illustration-studio']:root .journal-slot { color: var(--ink); border: 1px solid var(--ink); border-radius: 0; box-shadow: 5px 6px 0 var(--ink); }
+html[data-style='illustration-studio']:root .journal-tape { background: var(--skin-workspace-blue); transform: rotate(4deg); }
+html[data-style='illustration-studio']:root .hero-title { font-weight: 900; letter-spacing: -1px; }
+html[data-style='illustration-studio']:root .hero-title span {
+  background: linear-gradient(176deg, transparent 52%, color-mix(in srgb, var(--skin-workspace-red) 48%, transparent) 53% 91%, transparent 92%);
+  padding-inline: 2px; box-decoration-break: clone; -webkit-box-decoration-break: clone;
+}
+html[data-style='illustration-studio']:root .hero-stamp {
+  display: inline-block; max-width: 100%; padding: 5px 10px; background: var(--ink); color: var(--surface);
+  font-size: 12px; line-height: 1.7; font-weight: 700; transform: rotate(2deg); overflow-wrap: anywhere;
+}
+html[data-style='illustration-studio']:root .theme-artwork img { width: 100%; height: 100%; object-fit: contain; }
+html[data-style='illustration-studio']:root :is(.sidebar .nav-item,.sidebar .appearance-entry,.btn,.icon-btn,.drawer-item,.nb .leaf,.nb .nav-row,.library .rail-item) { min-height: 44px; }
+html[data-style='illustration-studio']:root :is(.icon-btn,.doc-actions > button) { min-width: 44px; min-height: 44px; }
+@media (max-width: 1200px) and (min-width: 861px) {
+  html[data-style='illustration-studio']:root { --skin-workspace-sidebar: 160px; }
+}
+@media (max-width: 860px) {
+  html[data-style='illustration-studio']:root .hero-title { font-size: 27px; letter-spacing: 0; }
+  html[data-style='illustration-studio']:root .hero-stamp { transform: none; }
+  html[data-style='illustration-studio']:root .journal-slot { padding: 18px 12px; margin-right: 0; box-shadow: 3px 3px 0 var(--ink); }
+}

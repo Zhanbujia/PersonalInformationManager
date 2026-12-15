@@ -1,0 +1,85 @@
+html[data-style='space-terminal'] {
+  --skin-workspace-sidebar: 200px;
+  --skin-workspace-gap: 22px;
+  --skin-workspace-radius: 20px 4px 20px 4px;
+  --skin-workspace-shadow: inset 0 0 0 5px #0e1b2f, 0 12px 36px #050c1633;
+  --skin-workspace-nav-radius: 2px;
+  --skin-workspace-button-radius: 2px;
+  --skin-workspace-journal: linear-gradient(145deg, #162942, #13243a);
+  --skin-workspace-journal-size: 100% 100%;
+  --skin-panel-edge: inset 0 0 0 4px transparent, inset 0 0 0 5px #6b8bab55;
+  --skin-panel-decoration: repeating-linear-gradient(0deg, #e9ac5b 0 12px, transparent 12px 24px);
+  --skin-panel-decoration-size: 3px 96px;
+}
+
+/* 舱体材料随 surface / ink 变换，浅色模式不沿用深空底色。 */
+html[data-style='space-terminal']:root {
+  --skin-workspace-sidebar: 176px;
+  --skin-workspace-gap: 14px;
+  --skin-workspace-hull: color-mix(in srgb, var(--surface) 94%, var(--ink));
+  --skin-workspace-deck: color-mix(in srgb, var(--surface) 97%, var(--ink));
+  --skin-workspace-signal: color-mix(in srgb, var(--gold) 60%, var(--ink));
+  --skin-workspace-seam: color-mix(in srgb, var(--surface) 72%, var(--ink));
+  --skin-workspace-grid: color-mix(in srgb, var(--ink) 7%, transparent);
+  --skin-workspace-journal: linear-gradient(145deg, var(--skin-workspace-hull), var(--skin-workspace-deck));
+  --skin-workspace-shadow: inset 0 0 0 1px var(--skin-workspace-seam);
+}
+html[data-style='space-terminal']:root .app .workspace-paper {
+  margin: 0; border-block: 0; border-right: 0; border-radius: 0; box-shadow: none;
+  color: var(--ink); background-color: var(--surface);
+  background-image: radial-gradient(circle at 12% 24%, color-mix(in srgb, var(--ink) 18%, transparent) 0 .7px, transparent 1px), linear-gradient(145deg, var(--skin-workspace-deck), var(--surface) 65%);
+  background-size: 151px 143px, 100% 100%;
+}
+html[data-style='space-terminal']:root .paper-binding { background: repeating-linear-gradient(var(--skin-workspace-signal) 0 22px, transparent 22px 43px); }
+html[data-style='space-terminal']:root .sidebar .brand { border-bottom: 1px solid var(--skin-workspace-seam); padding-bottom: 16px; }
+html[data-style='space-terminal']:root :is(.brand-sub,.hero-stamp,.doc-meta,.todos .group-head) { font-family: Consolas, 'Courier New', monospace; }
+html[data-style='space-terminal']:root .sidebar .nav-item.active {
+  background: var(--skin-workspace-hull); color: var(--ink); border: 1px solid var(--skin-workspace-seam);
+  border-radius: 2px; box-shadow: inset 3px 0 var(--skin-workspace-signal);
+}
+html[data-style='space-terminal']:root .sidebar .nav-item.active::after { inset: 4px; border-color: var(--skin-workspace-seam); opacity: .65; }
+html[data-style='space-terminal']:root :is(.btn,.icon-btn,.el-button) { border-radius: 2px; }
+html[data-style='space-terminal']:root .btn.primary {
+  color: var(--surface); background: var(--skin-workspace-signal); border: 1px solid var(--skin-workspace-signal);
+  box-shadow: inset 0 0 0 2px var(--skin-workspace-signal), inset 0 0 0 3px color-mix(in srgb, var(--surface) 45%, transparent);
+}
+html[data-style='space-terminal']:root .btn.primary:hover:not(:disabled) { color: var(--surface); background: color-mix(in srgb, var(--skin-workspace-signal) 82%, var(--ink)); }
+html[data-style='space-terminal']:root :is(.card,.panel,.todos .group,.todos .add,.journal-slot) {
+  color: var(--ink); background-color: var(--skin-workspace-deck); background-image: var(--skin-workspace-journal);
+  border: 1px solid var(--skin-workspace-seam); border-radius: 9px 2px 9px 2px;
+  box-shadow: inset 0 0 0 4px var(--skin-workspace-deck), inset 0 0 0 5px color-mix(in srgb, var(--skin-workspace-seam) 50%, transparent);
+}
+html[data-style='space-terminal']:root .today .dash-grid > .card { padding: 16px; }
+html[data-style='space-terminal']:root :is(.el-dialog,.el-popover,.el-dropdown__popper,.note-menu,.move-menu,.more-menu,.nb-aside .row-menu) {
+  color: var(--ink); background: var(--skin-workspace-hull); border: 1px solid var(--skin-workspace-seam);
+  border-radius: 8px 2px 8px 2px; box-shadow: inset 0 3px 0 var(--skin-workspace-signal), 0 12px 30px color-mix(in srgb, var(--ink) 18%, transparent);
+}
+html[data-style='space-terminal']:root :is(.nb-aside,.library .rail) { color: var(--ink); background: var(--skin-workspace-deck); border-right: 1px dashed var(--skin-workspace-seam); }
+html[data-style='space-terminal']:root :is(.nb .leaf.on,.nb .nav-row.on,.library .rail-item.on) {
+  color: var(--ink); background: var(--skin-workspace-hull); border-radius: 2px;
+  box-shadow: inset 3px 0 var(--skin-workspace-signal), inset 0 0 0 1px var(--skin-workspace-seam);
+}
+html[data-style='space-terminal']:root :is(.doc-head,.todos .group-head) { background: var(--skin-workspace-deck); border-bottom: 1px dashed var(--skin-workspace-seam); }
+html[data-style='space-terminal']:root .journal-slot { border-top: 3px solid var(--skin-workspace-signal); }
+html[data-style='space-terminal']:root .journal-slot :is(.input,textarea) { color: var(--ink); background-color: var(--surface); }
+html[data-style='space-terminal']:root .journal-tape { height: 3px; top: -3px; background: var(--skin-workspace-signal); }
+html[data-style='space-terminal']:root .hero-title span {
+  color: var(--skin-workspace-signal); border-bottom: 1px solid var(--skin-workspace-signal);
+  padding-bottom: 3px; box-decoration-break: clone; -webkit-box-decoration-break: clone;
+}
+html[data-style='space-terminal']:root .hero-stamp {
+  display: inline-block; max-width: 100%; padding: 5px 10px; color: var(--skin-workspace-signal);
+  background: var(--skin-workspace-deck); border: 1px solid var(--skin-workspace-seam);
+  border-left: 3px solid var(--skin-workspace-signal); font-size: 12px; line-height: 1.7; letter-spacing: 1px; overflow-wrap: anywhere;
+}
+html[data-style='space-terminal']:root .theme-artwork img { width: 100%; height: 100%; object-fit: contain; }
+html[data-style='space-terminal']:root :is(.sidebar .nav-item,.sidebar .appearance-entry,.btn,.icon-btn,.drawer-item,.nb .leaf,.nb .nav-row,.library .rail-item) { min-height: 44px; }
+html[data-style='space-terminal']:root :is(.icon-btn,.doc-actions > button) { min-width: 44px; min-height: 44px; }
+@media (max-width: 1200px) and (min-width: 861px) {
+  html[data-style='space-terminal']:root { --skin-workspace-sidebar: 160px; }
+}
+@media (max-width: 860px) {
+  html[data-style='space-terminal']:root .hero-title { letter-spacing: 0; }
+  html[data-style='space-terminal']:root .journal-slot { padding: 18px 12px; margin-right: 0; }
+  html[data-style='space-terminal']:root :is(.nb-aside.open,.library .rail.open) { background: var(--skin-workspace-deck); }
+}

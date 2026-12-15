@@ -2,7 +2,7 @@
  * 安卓返回键。
  *
  * 默认行为是「按一下直接退出 APP」，在多层页面里体验很差。
- * 正确的层级是：先关掉当前打开的面板/抽屉/预览 → 再回上一页 → 最后才退出。
+ * 正确的层级是：先关掉当前打开的面板/抽屉/预览 → 再回上一页 → 最后退到后台。
  */
 
 import { App } from '@capacitor/app'
@@ -52,7 +52,9 @@ export function installBackHandler(opts: BackOptions): () => void {
   void App.addListener('backButton', () => {
     if (opts.closeTopLayer()) return
     if (opts.canGoBack()) window.history.back()
-    else void App.exitApp()
+    // 根页面直接 exitApp 会让人以为「按错了就被杀掉」，还打断正在写的草稿。
+    // 安卓惯例是退到后台，用户从最近任务里真正划掉才结束进程。
+    else void App.minimizeApp()
   }).then((handle) => {
     remove = () => void handle.remove()
   })

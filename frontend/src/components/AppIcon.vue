@@ -59,6 +59,15 @@ const ICONS: Record<string, string> = {
   more: '<circle cx="5" cy="12" r="1.4" stroke="none" fill="currentColor"/><circle cx="12" cy="12" r="1.4" stroke="none" fill="currentColor"/><circle cx="19" cy="12" r="1.4" stroke="none" fill="currentColor"/>',
   chevron: '<path d="m6 9 6 6 6-6"/>',
   menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
+  book: '<path d="M5 4.5A2.5 2.5 0 0 1 7.5 2H19v17H7.5A2.5 2.5 0 0 0 5 21.5V4.5Z"/><path d="M9 6.5h6M9 10.5h6"/>',
+  bold: '<path d="M7 5h5.2a3.3 3.3 0 0 1 0 6.6H7V5Z"/><path d="M7 11.6h6a3.7 3.7 0 0 1 0 7.4H7v-7.4Z"/>',
+  italic: '<path d="M10 5h7M7 19h7M14.5 5l-3 14"/>',
+  strike: '<path d="M5 12h14"/><path d="M16.5 7.2C16.5 5.5 14.6 4.5 12 4.5S7.5 5.5 7.5 7.3c0 1.4 1.2 2.3 3.6 3"/><path d="M8 16.8c0 1.7 1.9 2.7 4.2 2.7 2.4 0 4.3-1 4.3-2.8 0-1-.5-1.7-1.5-2.2"/>',
+  quote: '<path d="M9 6H5v6h4V6Z"/><path d="M9 12c0 3-1.5 5-4 6"/><path d="M19 6h-4v6h4V6Z"/><path d="M19 12c0 3-1.5 5-4 6"/>',
+  code: '<path d="m9 7-4 5 4 5"/><path d="m15 7 4 5-4 5"/>',
+  ordered: '<path d="M10 6h10M10 12h10M10 18h10"/><path d="M4 5h1.5v3"/><path d="M3.6 17.2c0-1.1 1.9-1.3 1.9-.2 0 .8-1.9 1.2-1.9 2.3h2.1"/>',
+  divider: '<path d="M4 12h16"/><path d="M4 6h10M4 18h10"/>',
+  tag: '<path d="M4 4h7.2L20 12.8 12.8 20 4 11.2V4Z"/><circle cx="8" cy="8" r="1.3"/>',
 }
 
 const inner = computed(() => ICONS[props.name] ?? ICONS.dot)

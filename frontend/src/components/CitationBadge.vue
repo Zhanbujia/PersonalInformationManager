@@ -32,7 +32,7 @@ const emit = defineEmits<{ (e: 'open', c: Citation): void }>()
 .badge {
   min-width: 22px;
   height: 22px;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   border: 1px solid var(--line);
   background: var(--surface);
   color: var(--muted);
@@ -48,7 +48,7 @@ const emit = defineEmits<{ (e: 'open', c: Citation): void }>()
 }
 .source-title { display: none; }
 @media (max-width: 860px) {
-  .badge { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; height: auto; max-width: 100%; padding: 8px 12px; font-size: 13px; border-radius: 12px; color: var(--green); background: var(--surface-2); }
+  .badge { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; height: auto; max-width: 100%; padding: 8px 12px; font-size: 13px; border-radius: var(--r); color: var(--green); background: var(--surface-2); }
   .source-title { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 220px; }
 }
 </style>

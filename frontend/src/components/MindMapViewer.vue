@@ -315,9 +315,9 @@ defineExpose({ toggleFullscreen: toggle })
   cursor: pointer;
 }
 .sheet-tab.on {
-  background: var(--accent, #2f6b4f);
-  border-color: var(--accent, #2f6b4f);
-  color: #fff;
+  background: var(--green);
+  border-color: var(--green);
+  color: var(--on-primary);
 }
 .mind-body {
   padding: 10px 12px 24px;
@@ -334,7 +334,7 @@ defineExpose({ toggleFullscreen: toggle })
   gap: 6px;
   padding-top: 3px;
   padding-bottom: 3px;
-  border-bottom: 1px dashed rgba(0, 0, 0, 0.05);
+  border-bottom: 1px dashed var(--surface-2);
 }
 .mind-toggle,
 .mind-dot {
@@ -375,7 +375,7 @@ defineExpose({ toggleFullscreen: toggle })
   flex: 0 0 auto;
   font-size: 11px;
   color: var(--muted);
-  background: rgba(0, 0, 0, 0.05);
+  background: var(--surface-2);
   border-radius: 999px;
   padding: 0 6px;
   line-height: 16px;

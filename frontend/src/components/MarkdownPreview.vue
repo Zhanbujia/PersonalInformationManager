@@ -465,7 +465,7 @@ onBeforeUnmount(() => {
   margin: 0 -4px 2px;
   background: var(--surface);
   border-bottom: 1px solid var(--line);
-  box-shadow: 0 8px 18px -18px rgba(15, 23, 42, 0.45);
+  box-shadow: var(--control-shadow);
 }
 .mdv-tool {
   display: inline-flex;
@@ -474,7 +474,7 @@ onBeforeUnmount(() => {
   height: 27px;
   padding: 0 8px;
   border: 1px solid var(--line);
-  border-radius: 7px;
+  border-radius: var(--r-sm);
   background: var(--surface);
   color: var(--muted);
   font: inherit;
@@ -513,7 +513,7 @@ onBeforeUnmount(() => {
   width: 138px;
   height: 27px;
   border: 1px solid var(--line);
-  border-radius: 7px;
+  border-radius: var(--r-sm);
   background: var(--surface);
   color: var(--ink);
   font: inherit;
@@ -569,7 +569,7 @@ onBeforeUnmount(() => {
   flex: 1;
   height: 28px;
   border: 1px solid transparent;
-  border-radius: 7px;
+  border-radius: var(--r-sm);
   background: transparent;
   color: var(--muted);
   font: inherit;
@@ -606,7 +606,7 @@ onBeforeUnmount(() => {
   width: 24px;
   height: 23px;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   background: var(--surface);
   color: var(--muted);
   font: inherit;
@@ -665,7 +665,7 @@ onBeforeUnmount(() => {
   width: 100%;
   border: 0;
   border-left: 2px solid transparent;
-  border-radius: 0 6px 6px 0;
+  border-radius: 0 var(--r-sm) var(--r-sm) 0;
   background: transparent;
   color: var(--muted);
   font: inherit;
@@ -737,7 +737,7 @@ onBeforeUnmount(() => {
   border-left: 3px solid var(--line-2);
   color: var(--ink-2);
   background: var(--surface-2);
-  border-radius: 0 6px 6px 0;
+  border-radius: 0 var(--r-sm) var(--r-sm) 0;
 }
 .mdv-content :deep(table) {
   display: block;
@@ -760,7 +760,7 @@ onBeforeUnmount(() => {
 .mdv-content :deep(.mdv-code) {
   margin: 1em 0;
   border: 1px solid var(--line);
-  border-radius: 9px;
+  border-radius: var(--r-sm);
   overflow: hidden;
   background: var(--surface-2);
 }
@@ -794,19 +794,19 @@ onBeforeUnmount(() => {
 }
 .mdv-content :deep(:not(pre) > code) {
   padding: 1px 5px;
-  border-radius: 4px;
+  border-radius: var(--r-sm);
   background: var(--surface-2);
   font-size: 0.9em;
 }
 .mdv-content :deep(mark.mdv-hit) {
-  background: #fde68a;
-  color: #1e293b;
+  background: var(--highlight);
+  color: var(--ink);
   border-radius: 2px;
   padding: 0 1px;
 }
 .mdv-content :deep(mark.mdv-hit.mdv-hit-current) {
-  background: #f59e0b;
-  box-shadow: 0 0 0 2px color-mix(in srgb, #f59e0b 25%, transparent);
+  background: var(--highlight-current);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--highlight-current) 25%, transparent);
 }
 
 /* 资料库右侧窄卡：目录放到内容上方，不挤正文 */
@@ -821,7 +821,7 @@ onBeforeUnmount(() => {
   max-height: 210px;
   margin: 8px 0 14px;
   border: 1px solid var(--line);
-  border-radius: 9px;
+  border-radius: var(--r-sm);
   padding: 7px 5px;
 }
 .mdv.compact .mdv-outline nav {
@@ -848,7 +848,7 @@ onBeforeUnmount(() => {
     max-height: 240px;
     margin: 8px 0 14px;
     border: 1px solid var(--line);
-    border-radius: 9px;
+    border-radius: var(--r-sm);
     padding: 7px 5px;
   }
   .mdv-content {

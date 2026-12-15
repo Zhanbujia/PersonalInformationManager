@@ -138,14 +138,14 @@ watch(query, () => {
   align-items: flex-start;
   justify-content: center;
   padding-top: 14vh;
-  background: rgba(15, 23, 19, 0.45);
+  background: var(--overlay);
   backdrop-filter: blur(4px);
 }
 .palette {
   width: min(560px, 92vw);
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 16px;
+  border-radius: var(--r-lg);
   box-shadow: var(--shadow-lg);
   overflow: hidden;
   animation: palette-in 0.16s ease-out;
@@ -191,7 +191,7 @@ watch(query, () => {
   width: 100%;
   padding: 9px 11px;
   border: none;
-  border-radius: 9px;
+  border-radius: var(--r-sm);
   background: none;
   color: var(--ink);
   font-size: 13px;

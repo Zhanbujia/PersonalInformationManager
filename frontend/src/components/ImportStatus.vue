@@ -503,9 +503,9 @@ function metricText(t: ImportTask) {
   font-variant-numeric: tabular-nums;
   font-size: 11px;
   padding: 0 5px;
-  border-radius: 20px;
+  border-radius: var(--r-lg);
   background: var(--green);
-  color: #fff;
+  color: var(--on-primary);
   line-height: 16px;
 }
 
@@ -514,7 +514,7 @@ function metricText(t: ImportTask) {
   position: fixed;
   inset: 0;
   z-index: 1200;
-  background: rgba(20, 30, 24, 0.28);
+  background: var(--overlay);
   animation: fade 0.16s ease-out;
 }
 @keyframes fade {
@@ -654,7 +654,7 @@ function metricText(t: ImportTask) {
   grid-template-columns: minmax(0, 1fr) auto auto;
   gap: 2px 8px;
   padding: 5px 8px;
-  border-radius: 8px;
+  border-radius: var(--r-sm);
   background: var(--surface);
   border: 1px solid transparent;
   font-size: 12px;
@@ -789,8 +789,8 @@ function metricText(t: ImportTask) {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 11px;
   padding: 0 4px;
-  border-radius: 4px;
-  background: rgba(0, 0, 0, 0.06);
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
 }
 
 /* ---------------- 分组 ---------------- */
@@ -806,7 +806,7 @@ function metricText(t: ImportTask) {
   color: var(--muted);
   font-size: 12px;
   padding: 4px 9px;
-  border-radius: 20px;
+  border-radius: var(--r-lg);
   font-variant-numeric: tabular-nums;
 }
 .tabs button:hover {
@@ -824,7 +824,7 @@ function metricText(t: ImportTask) {
   display: grid;
   place-items: center;
   padding: 5px;
-  border-radius: 7px;
+  border-radius: var(--r-sm);
   color: var(--muted);
 }
 .tabs .refresh:hover {
@@ -866,7 +866,7 @@ function metricText(t: ImportTask) {
   letter-spacing: 0.4px;
   color: var(--muted);
   border: 1px solid var(--line);
-  border-radius: 4px;
+  border-radius: var(--r-sm);
   padding: 1px 4px;
   background: var(--surface-2);
 }
@@ -885,7 +885,7 @@ function metricText(t: ImportTask) {
   gap: 4px;
   font-size: 10.5px;
   padding: 2px 7px;
-  border-radius: 20px;
+  border-radius: var(--r-lg);
   background: var(--surface-2);
   color: var(--muted);
   white-space: nowrap;
@@ -961,7 +961,7 @@ function metricText(t: ImportTask) {
   background: none;
   font-size: 10.5px;
   padding: 2px 8px;
-  border-radius: 20px;
+  border-radius: var(--r-lg);
 }
 .retry:hover {
   background: var(--danger-soft);
@@ -972,7 +972,7 @@ function metricText(t: ImportTask) {
   line-height: 1.5;
   color: var(--danger);
   background: var(--danger-soft);
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   padding: 5px 7px;
   word-break: break-all;
 }
